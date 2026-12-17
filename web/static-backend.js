@@ -37,7 +37,7 @@
     { id: 11, slug: "neon-ring", name: "Неоновое кольцо", emoji: "💍", rarity: "epic", price_stars: 450, description: "Редкий коллекционный аксессуар.", accent_color: "#a855f7" },
     { id: 12, slug: "cyber-crown", name: "Кибер-корона", emoji: "👑", rarity: "epic", price_stars: 600, description: "Атрибут короля арены.", accent_color: "#a855f7" },
     { id: 13, slug: "diamond-gem", name: "Голубой бриллиант", emoji: "💎", rarity: "legendary", price_stars: 850, description: "Чистый карат из закрытой серии.", accent_color: "#f59e0b" },
-    { id: 14, slug: "golden-star", name: "Звезда VIP", emoji: "🌟", rarity: "legendary", price_stars: 1100, description: "Сияющий символ клуба Gift Zona.", accent_color: "#f59e0b" },
+    { id: 14, slug: "golden-star", name: "Звезда VIP", emoji: "🌟", rarity: "legendary", price_stars: 1100, description: "Сияющий символ клуба Arsbet.", accent_color: "#f59e0b" },
     { id: 15, slug: "plush-pepe", name: "Plush Pepe", emoji: "🐸", rarity: "legendary", price_stars: 1500, description: "Легендарная коллекционная лягушка.", accent_color: "#f59e0b" },
     { id: 16, slug: "swiss-watch", name: "Swiss Watch", emoji: "⌚", rarity: "legendary", price_stars: 2000, description: "Элитные швейцарские часы NFT.", accent_color: "#f59e0b" },
     { id: 17, slug: "astral-shard", name: "Astral Shard", emoji: "💠", rarity: "mythic", price_stars: 3200, description: "Мифический осколок редкой коллекции.", accent_color: "#f43f5e" },
@@ -153,6 +153,7 @@
       express_bets: [],
       redeemed_promos: legacy?.redeemed_promos || [],
       promocodes: {
+        ARSBET: { reward: 300, active: true },
         GIFTZONA: { reward: 300, active: true },
         HOCKEY: { reward: 250, active: true },
         START500: { reward: 500, active: true },
@@ -162,7 +163,7 @@
           id: 1,
           type: "welcome",
           amount: STARTING_BALANCE,
-          description: "Стартовый баланс Gift Zona",
+          description: "Стартовый баланс Arsbet",
           created_at: new Date(now).toISOString(),
         },
       ],
@@ -201,6 +202,11 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed.express_bets)) parsed.express_bets = [];
+        parsed.promocodes = parsed.promocodes || {};
+        if (!parsed.promocodes.ARSBET) {
+          parsed.promocodes.ARSBET = { reward: 300, active: true };
+          saveDb(parsed);
+        }
         if (syncTelegramUser(parsed)) saveDb(parsed);
         return parsed;
       }

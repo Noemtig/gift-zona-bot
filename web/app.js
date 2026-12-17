@@ -1070,7 +1070,7 @@
       dailyBtn.textContent = `⏳ Ежедневный бонус через ${formatCooldown(state.me.daily_cooldown_seconds)}`;
     }
 
-    const botUser = state.me.bot_username || "your_gift_zona_bot";
+    const botUser = state.me.bot_username || "Casinoisshitbot";
     document.getElementById("ref-link-input").value = `https://t.me/${botUser}?start=ref_${state.me.tg_id}`;
 
     const adminSec = document.getElementById("admin-section");

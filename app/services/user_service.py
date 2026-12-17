@@ -108,7 +108,7 @@ async def get_or_create_user(
 
             await db.execute(
                 "INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)",
-                (user_id, "welcome", start_bal, "Стартовый баланс Gift Zona", now_iso),
+                (user_id, "welcome", start_bal, "Стартовый баланс Arsbet", now_iso),
             )
 
             if referrer_db_id:

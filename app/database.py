@@ -296,7 +296,7 @@ async def seed_data() -> None:
                     ("neon-ring", "Неоновое кольцо", "💍", "epic", 450, "Редкий коллекционный аксессуар.", "#a855f7"),
                     ("cyber-crown", "Кибер-корона", "👑", "epic", 600, "Атрибут короля арены.", "#a855f7"),
                     ("diamond-gem", "Голубой бриллиант", "💎", "legendary", 850, "Чистый карат из закрытой серии.", "#f59e0b"),
-                    ("golden-star", "Звезда VIP", "🌟", "legendary", 1100, "Сияющий символ клуба Gift Zona.", "#f59e0b"),
+                    ("golden-star", "Звезда VIP", "🌟", "legendary", 1100, "Сияющий символ клуба Arsbet.", "#f59e0b"),
                     ("plush-pepe", "Plush Pepe", "🐸", "legendary", 1500, "Легендарная коллекционная лягушка.", "#f59e0b"),
                     ("swiss-watch", "Swiss Watch", "⌚", "legendary", 2000, "Элитные швейцарские часы NFT.", "#f59e0b"),
                     ("astral-shard", "Astral Shard", "💠", "mythic", 3200, "Мифический осколок редкой коллекции.", "#f43f5e"),
@@ -427,6 +427,7 @@ async def seed_data() -> None:
                 await db.executemany(
                     "INSERT INTO promocodes (code, reward_stars, max_uses, uses_count, is_active) VALUES (?, ?, ?, 0, 1)",
                     [
+                        ("ARSBET", 300, 1000),
                         ("GIFTZONA", 300, 1000),
                         ("HOCKEY", 250, 1000),
                         ("START500", 500, 1000),

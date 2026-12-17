@@ -34,7 +34,7 @@ def _welcome_text(user: dict[str, Any]) -> str:
         )
     )
     return (
-        f"⚡ <b>Добро пожаловать в GIFT ZONA, {user['first_name']}!</b>\n\n"
+        f"⚡ <b>Добро пожаловать в ARSBET, {user['first_name']}!</b>\n\n"
         f"💰 Ваш баланс: <b>{user['balance']} ⭐</b> (виртуальная валюта)\n"
         f"🎁 Открывайте кейсы с Telegram-подарками\n"
         f"🏒 Ставьте на хоккей, футбол, киберспорт и баскетбол\n\n"
@@ -74,8 +74,8 @@ async def cmd_profile(message: Message) -> None:
         f"🎒 Подарков в инвентаре: <b>{inv['owned_count']}</b> (на {inv['total_owned_value']} ⭐)\n"
         f"📊 Оборот / Выигрыши: {user['total_wagered']} ⭐ / {user['total_won']} ⭐\n"
         f"👥 Рефералов: {user['referrals_count']}\n\n"
-        f"💡 Промокоды для теста: <code>GIFTZONA</code>, <code>HOCKEY</code>, <code>START500</code>\n"
-        f"Активировать: <code>/promo GIFTZONA</code>"
+        f"💡 Промокоды для теста: <code>ARSBET</code>, <code>HOCKEY</code>, <code>START500</code>\n"
+        f"Активировать: <code>/promo ARSBET</code>"
     )
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu_keyboard(user["is_admin"]))
 
@@ -87,7 +87,7 @@ async def cmd_cases(message: Message) -> None:
     user = await _ensure_tg_user(message.from_user)
     cases = await cases_service.list_cases()
     await message.answer(
-        f"🎁 <b>Кейсы Gift Zona</b>\nВаш баланс: <b>{user['balance']} ⭐</b>\nВыберите кейс для мгновенного открытия:",
+        f"🎁 <b>Кейсы Arsbet</b>\nВаш баланс: <b>{user['balance']} ⭐</b>\nВыберите кейс для мгновенного открытия:",
         parse_mode="HTML",
         reply_markup=cases_keyboard(cases),
     )
@@ -140,7 +140,7 @@ async def cmd_promo(message: Message, command: CommandObject) -> None:
         return
     user = await _ensure_tg_user(message.from_user)
     if not command.args:
-        await message.answer("Использование: <code>/promo GIFTZONA</code>", parse_mode="HTML")
+        await message.answer("Использование: <code>/promo ARSBET</code>", parse_mode="HTML")
         return
     try:
         res = await user_service.redeem_promocode(user["id"], command.args)
@@ -170,7 +170,7 @@ async def cmd_admin(message: Message) -> None:
 
     await message.answer(
         (
-            "🛡 <b>Админ-панель Gift Zona</b>\n\n"
+            "🛡 <b>Админ-панель Arsbet</b>\n\n"
             f"👥 Пользователей: <b>{u_cnt}</b>\n"
             f"📦 Ожидающих выводов: <b>{w_cnt}</b>\n"
             f"🎟 Активных ставок: <b>{b_cnt}</b>\n\n"
@@ -241,7 +241,7 @@ async def cb_cases(call: CallbackQuery) -> None:
     user = await _ensure_tg_user(call.from_user)
     cases = await cases_service.list_cases()
     await call.message.edit_text(
-        f"🎁 <b>Кейсы Gift Zona</b>\nВаш баланс: <b>{user['balance']} ⭐</b>\nВыберите кейс для мгновенного открытия:",
+        f"🎁 <b>Кейсы Arsbet</b>\nВаш баланс: <b>{user['balance']} ⭐</b>\nВыберите кейс для мгновенного открытия:",
         parse_mode="HTML",
         reply_markup=cases_keyboard(cases),
     )
@@ -357,7 +357,7 @@ async def cb_admin(call: CallbackQuery) -> None:
         await call.answer("Нет доступа", show_alert=True)
         return
     await call.message.edit_text(
-        "🛡 <b>Админ-панель Gift Zona</b>\nВыберите действие:",
+        "🛡 <b>Админ-панель Arsbet</b>\nВыберите действие:",
         parse_mode="HTML",
         reply_markup=admin_keyboard(),
     )

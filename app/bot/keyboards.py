@@ -12,7 +12,7 @@ def main_menu_keyboard(is_admin: bool = False) -> InlineKeyboardMarkup:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text="🚀 Открыть Gift Zona Mini App",
+                    text="🚀 Открыть Arsbet Mini App",
                     web_app=WebAppInfo(url=settings.webapp_url),
                 )
             ]

@@ -27,7 +27,7 @@ def create_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
 async def setup_bot_ui(bot: Bot) -> str:
     me = await bot.get_me()
     commands = [
-        BotCommand(command="start", description="Запустить Gift Zona"),
+        BotCommand(command="start", description="Запустить Arsbet"),
         BotCommand(command="cases", description="Открыть кейсы с подарками"),
         BotCommand(command="sports", description="Линия ставок (хоккей, футбол)"),
         BotCommand(command="profile", description="Профиль и баланс"),
@@ -39,7 +39,7 @@ async def setup_bot_ui(bot: Bot) -> str:
     if settings.is_https_webapp:
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(
-                text="Gift Zona",
+                text="Arsbet",
                 web_app=WebAppInfo(url=settings.webapp_url),
             )
         )
