@@ -189,10 +189,18 @@ html, body {
 
 .live-drops-track {
   display: flex;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
   flex: 1;
+  padding: 2px 0;
+  user-select: none;
+  cursor: grab;
+}
+
+.live-drops-track.dragging {
+  cursor: grabbing;
 }
 
 .live-drops-track::-webkit-scrollbar {
@@ -202,36 +210,72 @@ html, body {
 .live-drop-chip {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
+  gap: 8px;
+  padding: 6px 11px;
   border-radius: 12px;
   background: var(--card);
   border: 1px solid var(--border);
   flex-shrink: 0;
   font-size: 12px;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.live-drop-chip:hover {
+  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.live-drop-chip.drop-new {
+  animation: dropSlideIn 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dropSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
 }
 
 .live-drop-chip .drop-emoji {
   font-size: 18px;
+  flex-shrink: 0;
 }
 
 .live-drop-chip .drop-meta {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  gap: 2px;
   line-height: 1.15;
 }
 
 .live-drop-chip .drop-name {
-  font-weight: 600;
-  max-width: 105px;
+  font-weight: 700;
+  font-size: 12px;
+  max-width: 130px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .live-drop-chip .drop-user {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10px;
   color: var(--muted);
+  white-space: nowrap;
+}
+
+.live-drop-chip .drop-user-price {
+  color: var(--gold);
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 /* Rarity borders */
@@ -450,24 +494,35 @@ html, body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .chips-scroll {
+  .chips-scroll,
+  .live-drops-track {
     scrollbar-width: thin;
     scrollbar-color: rgba(56, 189, 248, 0.45) transparent;
+  }
+
+  .chips-scroll {
     padding-bottom: 8px;
     margin-bottom: 4px;
   }
 
-  .chips-scroll::-webkit-scrollbar {
+  .live-drops-track {
+    padding-bottom: 4px;
+  }
+
+  .chips-scroll::-webkit-scrollbar,
+  .live-drops-track::-webkit-scrollbar {
     display: block;
     height: 5px;
   }
 
-  .chips-scroll::-webkit-scrollbar-track {
+  .chips-scroll::-webkit-scrollbar-track,
+  .live-drops-track::-webkit-scrollbar-track {
     background: rgba(255, 255, 255, 0.04);
     border-radius: 999px;
   }
 
-  .chips-scroll::-webkit-scrollbar-thumb {
+  .chips-scroll::-webkit-scrollbar-thumb,
+  .live-drops-track::-webkit-scrollbar-thumb {
     background: rgba(56, 189, 248, 0.4);
     border-radius: 999px;
   }

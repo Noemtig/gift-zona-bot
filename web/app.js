@@ -15,6 +15,8 @@
     me: null,
     cases: [],
     drops: [],
+    lastRenderedDropIds: "",
+    knownDropIds: new Set(),
     allEvents: [],
     myBets: [],
     inventory: { items: [], withdrawals: [], owned_count: 0, total_owned_value: 0 },
@@ -246,21 +248,54 @@
   function renderLiveDrops() {
     const track = document.getElementById("live-drops-track");
     if (!state.drops.length) {
+      state.lastRenderedDropIds = "";
       track.innerHTML = `<span class="muted small">Пока нет дропов...</span>`;
       return;
     }
+
+    const sig = state.drops.map((d) => d.id).join(",");
+    if (sig === state.lastRenderedDropIds && track.querySelector(".live-drop-chip")) {
+      return;
+    }
+
+    const isFirstRender = state.knownDropIds.size === 0;
+    let hasNewDrops = false;
+
     track.innerHTML = state.drops
-      .map(
-        (d) => `
-      <div class="live-drop-chip rarity-${escapeHtml(d.gift_rarity)}">
+      .map((d) => {
+        const isNew = !isFirstRender && !state.knownDropIds.has(d.id);
+        if (isNew) hasNewDrops = true;
+        return `
+      <div class="live-drop-chip rarity-${escapeHtml(d.gift_rarity)}${isNew ? " drop-new" : ""}" data-case-name="${escapeHtml(
+          d.case_name || ""
+        )}" title="${escapeHtml(d.gift_name)} • Кейс «${escapeHtml(d.case_name || "")}»">
         <span class="drop-emoji">${escapeHtml(d.gift_emoji)}</span>
         <div class="drop-meta">
           <span class="drop-name">${escapeHtml(d.gift_name)}</span>
-          <span class="drop-user">${escapeHtml(d.username_display)} • ${formatStars(d.gift_price)}⭐</span>
+          <span class="drop-user"><span>${escapeHtml(d.username_display)}</span><span>•</span><span class="drop-user-price">${formatStars(
+            d.gift_price
+          )} ⭐</span></span>
         </div>
-      </div>`
-      )
+      </div>`;
+      })
       .join("");
+
+    state.lastRenderedDropIds = sig;
+    state.drops.forEach((d) => state.knownDropIds.add(d.id));
+
+    track.querySelectorAll(".live-drop-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (state.isSpinning) return;
+        const cname = chip.dataset.caseName;
+        if (!cname) return;
+        const found = state.cases.find((c) => c.name === cname);
+        if (found) openCaseModal(found);
+      });
+    });
+
+    if (hasNewDrops) {
+      track.scrollTo({ left: 0, behavior: "smooth" });
+    }
   }
 
   function renderCases() {
@@ -1920,13 +1955,13 @@
 
   // --- Bootstrap ---
   async function init() {
-    enableHorizontalMouseScroll(".chips-scroll");
+    enableHorizontalMouseScroll(".chips-scroll, .live-drops-track");
     try {
       await loadMe();
       await Promise.all([loadDrops(), loadCases(), loadEvents(), loadInventory()]);
       setInterval(() => {
         loadDrops().catch(() => {});
-      }, 15000);
+      }, 6000);
     } catch (err) {
       toast(`Ошибка загрузки: ${err.message}`, "error");
     }
