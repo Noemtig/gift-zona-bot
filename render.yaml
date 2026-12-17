@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: gift-zona-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: DEMO_MODE
+        value: "true"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DB_PATH
+        value: "data/gift_zona.db"

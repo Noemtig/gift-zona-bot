@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Gift Zona — Кейсы и Ставки</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div class="brand-text">
+          <span class="brand-title">GIFT ZONA</span>
+          <span id="demo-badge" class="demo-badge hidden">DEMO</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="sound-toggle" class="icon-btn" title="Звук" aria-label="Переключить звук">🔊</button>
+        <button id="balance-pill" class="balance-pill" type="button">
+          <span class="star-icon">⭐</span>
+          <span id="balance-value">0</span>
+          <span class="plus-badge">+</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Live Drops Strip -->
+    <section class="live-strip-wrap" aria-label="Лента последних выигрышей">
+      <div class="live-strip-label">
+        <span class="pulse-dot"></span>
+        <span>LIVE</span>
+      </div>
+      <div id="live-drops-track" class="live-drops-track"></div>
+    </section>
+
+    <!-- Main Viewports -->
+    <main class="main-content">
+      <!-- Tab 1: Cases -->
+      <section id="tab-cases" class="tab-panel active">
+        <div class="section-head">
+          <div>
+            <h1>Кейсы с подарками</h1>
+            <p class="muted">Крути рулетку, собирай редкие NFT-подарки и продавай за ⭐</p>
+          </div>
+        </div>
+        <div id="cases-grid" class="cases-grid"></div>
+      </section>
+
+      <!-- Tab 2: Sports -->
+      <section id="tab-sports" class="tab-panel">
+        <div class="section-head row-between">
+          <div>
+            <h1>Линия ставок</h1>
+            <p class="muted">Хоккей, футбол, киберспорт и баскетбол</p>
+          </div>
+          <button id="seed-sports-btn" class="btn btn-sm btn-ghost hidden" type="button">🔄 +Матчи</button>
+        </div>
+
+        <div id="sports-filters" class="chips-scroll">
+          <button class="chip active" data-filter="all">Все</button>
+          <button class="chip" data-filter="live">🔴 LIVE</button>
+          <button class="chip" data-filter="hockey">🏒 Хоккей</button>
+          <button class="chip" data-filter="football">⚽ Футбол</button>
+          <button class="chip" data-filter="esports">🎮 Киберспорт</button>
+          <button class="chip" data-filter="basketball">🏀 Баскетбол</button>
+          <button class="chip" data-filter="my_bets">📋 Мои ставки</button>
+        </div>
+
+        <div id="events-list" class="events-list"></div>
+        <div id="my-bets-list" class="bets-list hidden"></div>
+      </section>
+
+      <!-- Tab 3: Inventory -->
+      <section id="tab-inventory" class="tab-panel">
+        <div class="section-head row-between">
+          <div>
+            <h1>Мой инвентарь</h1>
+            <p id="inventory-summary" class="muted">Загрузка...</p>
+          </div>
+        </div>
+
+        <div id="inventory-grid" class="inventory-grid"></div>
+
+        <div class="subsection-title">Заявки на вывод</div>
+        <div id="withdrawals-list" class="withdrawals-list"></div>
+      </section>
+
+      <!-- Tab 4: Profile -->
+      <section id="tab-profile" class="tab-panel">
+        <div class="profile-card">
+          <div class="profile-avatar" id="profile-avatar">⚡</div>
+          <div class="profile-meta">
+            <h2 id="profile-name">Загрузка...</h2>
+            <p id="profile-sub" class="muted">@player</p>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Баланс</span>
+            <span class="stat-val" id="stat-balance">0 ⭐</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Оборот</span>
+            <span class="stat-val" id="stat-wagered">0 ⭐</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Выигрыши</span>
+            <span class="stat-val" id="stat-won">0 ⭐</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Рефералы</span>
+            <span class="stat-val" id="stat-refs">0</span>
+          </div>
+        </div>
+
+        <div class="action-cards">
+          <button id="daily-bonus-btn" class="btn btn-primary btn-block" type="button">
+            🎁 Забрать ежедневный бонус
+          </button>
+          <button id="faucet-btn" class="btn btn-secondary btn-block hidden" type="button">
+            ➕ Пополнить демо-баланс (+500 ⭐)
+          </button>
+        </div>
+
+        <div class="card-block">
+          <h3>🎟 Промокод</h3>
+          <form id="promo-form" class="promo-form">
+            <input id="promo-input" type="text" placeholder="Введите промокод..." autocomplete="off" />
+            <button class="btn btn-primary" type="submit">Активировать</button>
+          </form>
+          <div class="promo-hints">
+            <span class="muted">Доступны:</span>
+            <button type="button" class="promo-tag" data-code="GIFTZONA">GIFTZONA</button>
+            <button type="button" class="promo-tag" data-code="HOCKEY">HOCKEY</button>
+            <button type="button" class="promo-tag" data-code="START500">START500</button>
+          </div>
+        </div>
+
+        <div class="card-block">
+          <h3>🤝 Пригласить друзей</h3>
+          <p class="muted small">Получайте бонус ⭐ за каждого друга по вашей ссылке</p>
+          <div class="ref-row">
+            <input id="ref-link-input" type="text" readonly value="..." />
+            <button id="copy-ref-btn" class="btn btn-ghost" type="button">Копировать</button>
+          </div>
+        </div>
+
+        <div id="admin-section" class="card-block hidden">
+          <div class="row-between">
+            <h3>🛡 Мини-админка: выводы</h3>
+            <button id="refresh-admin-btn" class="btn btn-sm btn-ghost" type="button">Обновить</button>
+          </div>
+          <div id="admin-withdrawals-list" class="admin-list"></div>
+        </div>
+
+        <div class="card-block">
+          <h3>📜 История операций</h3>
+          <div id="transactions-list" class="tx-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Навигация">
+      <button class="nav-btn active" data-tab="cases" type="button">
+        <span class="nav-icon">🎁</span>
+        <span class="nav-label">Кейсы</span>
+      </button>
+      <button class="nav-btn" data-tab="sports" type="button">
+        <span class="nav-icon">🏒</span>
+        <span class="nav-label">Ставки</span>
+      </button>
+      <button class="nav-btn" data-tab="inventory" type="button">
+        <span class="nav-icon">🎒</span>
+        <span class="nav-label">Инвентарь</span>
+      </button>
+      <button class="nav-btn" data-tab="profile" type="button">
+        <span class="nav-icon">👤</span>
+        <span class="nav-label">Профиль</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Case Modal & Roulette -->
+  <div id="case-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="case-modal"></div>
+    <div class="modal-sheet modal-case">
+      <div class="modal-head">
+        <div>
+          <h2 id="modal-case-title">Кейс</h2>
+          <p id="modal-case-sub" class="muted small"></p>
+        </div>
+        <button class="icon-btn" data-close-modal="case-modal" type="button">✕</button>
+      </div>
+
+      <div class="roulette-wrapper">
+        <div class="roulette-pointer-top"></div>
+        <div class="roulette-pointer-bottom"></div>
+        <div class="roulette-center-line"></div>
+        <div id="roulette-window" class="roulette-window">
+          <div id="roulette-track" class="roulette-track"></div>
+        </div>
+      </div>
+
+      <div id="win-banner" class="win-banner hidden">
+        <div id="win-emoji" class="win-emoji">🎁</div>
+        <div class="win-info">
+          <span id="win-rarity" class="rarity-pill">RARE</span>
+          <h3 id="win-name">Название подарка</h3>
+          <p id="win-price" class="win-price">0 ⭐</p>
+        </div>
+        <div class="win-actions">
+          <button id="win-sell-btn" class="btn btn-primary" type="button">💰 Продать</button>
+          <button id="win-keep-btn" class="btn btn-ghost" type="button">🎒 Оставить</button>
+        </div>
+      </div>
+
+      <div class="spin-controls">
+        <label class="fast-toggle">
+          <input id="fast-spin-checkbox" type="checkbox" />
+          <span>⚡ Быстро</span>
+        </label>
+        <button id="spin-btn" class="btn btn-primary btn-lg" type="button">Открыть кейс</button>
+      </div>
+
+      <div class="subsection-title">Содержимое кейса</div>
+      <div id="case-contents-grid" class="case-contents-grid"></div>
+    </div>
+  </div>
+
+  <!-- Withdraw Modal -->
+  <div id="withdraw-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="withdraw-modal"></div>
+    <div class="modal-sheet modal-compact">
+      <div class="modal-head">
+        <h2>Вывод подарка</h2>
+        <button class="icon-btn" data-close-modal="withdraw-modal" type="button">✕</button>
+      </div>
+      <p id="withdraw-gift-info" class="muted"></p>
+      <form id="withdraw-form" class="stack-form">
+        <label class="field-label" for="withdraw-username">Telegram @username получателя</label>
+        <input id="withdraw-username" type="text" placeholder="@username" required />
+        <button class="btn btn-primary btn-block" type="submit">📤 Отправить заявку</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Bet Slip Bottom Sheet -->
+  <div id="bet-slip" class="bet-slip hidden">
+    <div class="bet-slip-head">
+      <div>
+        <div id="slip-match" class="slip-match">Матч</div>
+        <div id="slip-selection" class="slip-selection">Исход @ 2.00</div>
+      </div>
+      <button id="close-slip-btn" class="icon-btn" type="button">✕</button>
+    </div>
+    <div class="slip-stake-row">
+      <input id="slip-stake-input" type="number" min="10" step="10" value="100" />
+      <div class="slip-chips">
+        <button type="button" class="stake-chip" data-stake="50">50</button>
+        <button type="button" class="stake-chip" data-stake="100">100</button>
+        <button type="button" class="stake-chip" data-stake="250">250</button>
+        <button type="button" class="stake-chip" data-stake="500">500</button>
+        <button type="button" class="stake-chip" data-stake="max">MAX</button>
+      </div>
+    </div>
+    <div class="slip-footer">
+      <div class="slip-payout">
+        <span class="muted small">Возможный выигрыш</span>
+        <strong id="slip-potential">200 ⭐</strong>
+      </div>
+      <button id="place-bet-btn" class="btn btn-primary" type="button">Поставить</button>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="./static-backend.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
