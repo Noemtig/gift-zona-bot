@@ -148,6 +148,30 @@ CREATE TABLE IF NOT EXISTS bets (
     settled_at TEXT DEFAULT NULL
 );
 
+CREATE TABLE IF NOT EXISTS express_bets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    total_odds REAL NOT NULL,
+    stake INTEGER NOT NULL,
+    potential_win INTEGER NOT NULL,
+    payout INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    settled_at TEXT DEFAULT NULL
+);
+
+CREATE TABLE IF NOT EXISTS express_legs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    express_id INTEGER NOT NULL REFERENCES express_bets(id) ON DELETE CASCADE,
+    event_id INTEGER NOT NULL REFERENCES sports_events(id) ON DELETE CASCADE,
+    market TEXT NOT NULL,
+    selection TEXT NOT NULL,
+    selection_label TEXT NOT NULL,
+    odds REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    settled_at TEXT DEFAULT NULL
+);
+
 CREATE TABLE IF NOT EXISTS promocodes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT UNIQUE NOT NULL,
@@ -177,6 +201,8 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX IF NOT EXISTS idx_inventory_user ON inventory(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_bets_user ON bets(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_bets_event ON bets(event_id, status);
+CREATE INDEX IF NOT EXISTS idx_express_user ON express_bets(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_express_legs_event ON express_legs(event_id, status);
 CREATE INDEX IF NOT EXISTS idx_events_sport ON sports_events(sport, status);
 CREATE INDEX IF NOT EXISTS idx_live_drops_id ON live_drops(id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawals_active_inv ON withdrawals(inventory_id) WHERE status = 'pending';

@@ -28,7 +28,8 @@
     currentCase: null,
     lastWonInventoryId: null,
     withdrawTargetInvId: null,
-    selectedBet: null,
+    slipItems: [],
+    slipExpanded: false,
   };
 
   // --- Audio (Web Audio API) ---
@@ -331,7 +332,8 @@
     const counts = {
       all: active.length,
       live: evs.filter((e) => e.status === "live").length,
-      hockey: active.filter((e) => e.sport === "hockey").length,
+      khl: active.filter((e) => e.league === "КХЛ").length,
+      nhl: active.filter((e) => e.league === "NHL").length,
       football: active.filter((e) => e.sport === "football").length,
       basketball: active.filter((e) => e.sport === "basketball").length,
       nfl: active.filter((e) => e.sport === "nfl").length,
@@ -351,6 +353,8 @@
       if (f === "live" && ev.status !== "live") return false;
       else if (f === "finished" && ev.status !== "finished") return false;
       else if (f === "all" && ev.status === "finished") return false;
+      else if (f === "khl" && (ev.league !== "КХЛ" || ev.status === "finished")) return false;
+      else if (f === "nhl" && (ev.league !== "NHL" || ev.status === "finished")) return false;
       else if (["hockey", "football", "basketball", "nfl"].includes(f) && (ev.sport !== f || ev.status === "finished")) {
         return false;
       }
@@ -375,10 +379,9 @@
     }
 
     const isSel = (eid, m, s) =>
-      state.selectedBet &&
-      state.selectedBet.eventId === eid &&
-      state.selectedBet.market === m &&
-      state.selectedBet.selection === s
+      state.slipItems.some(
+        (item) => item.eventId === eid && item.market === m && item.selection === s
+      )
         ? "selected"
         : "";
 
@@ -555,7 +558,7 @@
     eventsList.querySelectorAll(".odd-tile, .odd-pill-sm").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (btn.disabled) return;
-        openBetSlip({
+        toggleSlipSelection({
           eventId: Number(btn.dataset.eid),
           market: btn.dataset.market,
           selection: btn.dataset.sel,
@@ -607,6 +610,8 @@
       refunded: "↩️ Возврат",
     };
 
+    const legIcon = { pending: "⏳", won: "✅", lost: "❌", refunded: "↩️" };
+
     betsList.innerHTML = bets
       .map((b) => {
         const payoutText =
@@ -615,6 +620,47 @@
             : b.status === "pending"
             ? `До ${formatStars(b.potential_win)} ⭐`
             : `${formatStars(b.payout)} ⭐`;
+
+        if (b.bet_type === "express") {
+          const legsHtml = (b.legs || [])
+            .map((l) => {
+              const logo = l.home_logo
+                ? `<img class="mini-logo" src="${escapeHtml(l.home_logo)}" alt="" onerror="this.style.display='none'" />`
+                : "";
+              const sc = l.event_status !== "upcoming" ? ` (${l.score_home}:${l.score_away})` : "";
+              return `
+                <div class="express-leg-item">
+                  <div class="express-leg-left">
+                    <span>${legIcon[l.status] || "⏳"}</span>
+                    ${logo}
+                    <span class="express-leg-match">${escapeHtml(l.team_home)} — ${escapeHtml(l.team_away)}${sc}</span>
+                  </div>
+                  <div class="express-leg-right">
+                    <span>${escapeHtml(l.selection_label)}</span>
+                    <span style="color:var(--accent);">@${Number(l.odds).toFixed(2)}</span>
+                  </div>
+                </div>`;
+            })
+            .join("");
+
+          return `
+          <article class="bet-ticket express-ticket status-${escapeHtml(b.status)}">
+            <div class="pro-match-top">
+              <span class="slip-market-badge is-express">⚡ ЭКСПРЕСС • ${(b.legs || []).length} соб.</span>
+              <span class="bet-status ${escapeHtml(b.status)}">${statusLabels[b.status] || b.status}</span>
+            </div>
+            <div class="express-legs-wrap">${legsHtml}</div>
+            <div class="row-between small">
+              <span>Общий кэф: <strong style="color:var(--gold);">× ${Number(b.total_odds).toFixed(2)}</strong></span>
+              <span>Ставка: <strong>${formatStars(b.stake)} ⭐</strong></span>
+            </div>
+            <div class="row-between small" style="margin-top:6px;">
+              <span class="muted">Выплата:</span>
+              <strong>${payoutText}</strong>
+            </div>
+          </article>`;
+        }
+
         const hLogo = b.home_logo
           ? `<img class="mini-logo" src="${escapeHtml(b.home_logo)}" alt="" onerror="this.style.display='none'" />`
           : "";
@@ -1000,38 +1046,127 @@
     }
   }
 
-  // --- Bet Slip ---
-  function openBetSlip(bet) {
-    state.selectedBet = bet;
+  // --- Multi-Bet Slip (Single & Express) ---
+  function getSlipTotalOdds() {
+    if (!state.slipItems.length) return 1;
+    const prod = state.slipItems.reduce((acc, it) => acc * it.odds, 1);
+    return Number(prod.toFixed(2));
+  }
+
+  function toggleSlipSelection(bet) {
+    const exactIdx = state.slipItems.findIndex(
+      (x) => x.eventId === bet.eventId && x.market === bet.market && x.selection === bet.selection
+    );
+    if (exactIdx >= 0) {
+      state.slipItems.splice(exactIdx, 1);
+    } else {
+      const sameEventIdx = state.slipItems.findIndex((x) => x.eventId === bet.eventId);
+      if (sameEventIdx >= 0) {
+        state.slipItems[sameEventIdx] = bet;
+      } else {
+        if (state.slipItems.length >= 10) {
+          toast("Максимум 10 событий в экспрессе", "error");
+          return;
+        }
+        state.slipItems.push(bet);
+      }
+    }
+
+    if (state.slipItems.length === 0) {
+      state.slipExpanded = false;
+    }
     renderEvents();
-    const marketNames = { "1X2": "Исход", TOTAL: "Тотал", SPREAD: "Фора" };
-    document.getElementById("slip-market-badge").textContent = marketNames[bet.market] || bet.market;
-    document.getElementById("slip-league").textContent = bet.league || "";
-    document.getElementById("slip-match").textContent = bet.match;
-    document.getElementById("slip-selection").textContent = `${bet.label} @ ${bet.odds.toFixed(2)}`;
-    document.getElementById("bet-slip").classList.remove("hidden");
-    updateSlipPotential();
+    renderSlipUI();
     haptic("light");
   }
 
-  function closeBetSlip() {
-    state.selectedBet = null;
-    document.getElementById("bet-slip").classList.add("hidden");
+  function removeSlipLeg(eventId) {
+    state.slipItems = state.slipItems.filter((x) => x.eventId !== eventId);
+    if (state.slipItems.length === 0) state.slipExpanded = false;
+    renderEvents();
+    renderSlipUI();
+  }
+
+  function clearSlip() {
+    state.slipItems = [];
+    state.slipExpanded = false;
     if (state.sportsFilter !== "my_bets") renderEvents();
+    renderSlipUI();
+  }
+
+  function renderSlipUI() {
+    const couponBar = document.getElementById("coupon-bar");
+    const betSlip = document.getElementById("bet-slip");
+
+    if (state.activeTab !== "sports" || state.slipItems.length === 0) {
+      couponBar.classList.add("hidden");
+      betSlip.classList.add("hidden");
+      return;
+    }
+
+    const n = state.slipItems.length;
+    const isExp = n >= 2;
+    const totalOdds = getSlipTotalOdds();
+
+    if (!state.slipExpanded) {
+      betSlip.classList.add("hidden");
+      couponBar.classList.remove("hidden");
+      const barType = document.getElementById("coupon-bar-type");
+      barType.textContent = isExp ? `⚡ ЭКСПРЕСС (${n})` : "🎟 ОРДИНАР (1)";
+      barType.classList.toggle("is-express", isExp);
+      document.getElementById("coupon-bar-odds").textContent = `× ${totalOdds.toFixed(2)}`;
+      return;
+    }
+
+    couponBar.classList.add("hidden");
+    betSlip.classList.remove("hidden");
+
+    const badge = document.getElementById("slip-market-badge");
+    badge.textContent = isExp ? `⚡ ЭКСПРЕСС (${n})` : "🎟 ОРДИНАР";
+    badge.classList.toggle("is-express", isExp);
+    document.getElementById("slip-total-odds").textContent = `× ${totalOdds.toFixed(2)}`;
+    document.getElementById("slip-express-hint").textContent = isExp
+      ? "Выиграют все исходы — получите сумму с перемноженным кэфом"
+      : "Нажмите на кэф в другом матче, чтобы собрать Экспресс";
+
+    const listEl = document.getElementById("slip-legs-list");
+    listEl.innerHTML = state.slipItems
+      .map(
+        (item) => `
+      <div class="slip-leg-row">
+        <div class="slip-leg-meta">
+          <div class="slip-leg-match">${escapeHtml(item.league)} • ${escapeHtml(item.match)}</div>
+          <div class="slip-leg-pick">${escapeHtml(item.label)}</div>
+        </div>
+        <div class="slip-leg-right">
+          <span class="slip-leg-odd">@${item.odds.toFixed(2)}</span>
+          <button type="button" class="slip-leg-rm" data-rm-eid="${item.eventId}" title="Удалить">✕</button>
+        </div>
+      </div>`
+      )
+      .join("");
+
+    listEl.querySelectorAll(".slip-leg-rm").forEach((b) => {
+      b.addEventListener("click", () => removeSlipLeg(Number(b.dataset.rmEid)));
+    });
+
+    updateSlipPotential();
   }
 
   function updateSlipPotential() {
-    if (!state.selectedBet) return;
+    if (!state.slipItems.length) return;
+    const totalOdds = getSlipTotalOdds();
     const stake = Math.max(0, Number(document.getElementById("slip-stake-input").value || 0));
-    const pot = Math.round(stake * state.selectedBet.odds);
+    const pot = Math.round(stake * totalOdds);
     const profit = Math.max(0, pot - stake);
     document.getElementById("slip-profit").textContent = `+${formatStars(profit)} ⭐`;
     document.getElementById("slip-potential").textContent = `${formatStars(pot)} ⭐`;
-    document.getElementById("place-bet-btn").textContent = `Поставить ${formatStars(stake)} ⭐`;
+    const prefix = state.slipItems.length >= 2 ? "Экспресс" : "Поставить";
+    document.getElementById("place-bet-btn").textContent = `${prefix} ${formatStars(stake)} ⭐`;
   }
 
   async function submitBet() {
-    if (!state.selectedBet) return;
+    if (!state.slipItems.length) return;
     const stake = Number(document.getElementById("slip-stake-input").value || 0);
     if (stake < 10) {
       toast("Минимальная ставка — 10 ⭐", "error");
@@ -1040,19 +1175,35 @@
     const btn = document.getElementById("place-bet-btn");
     btn.disabled = true;
     try {
-      const res = await api("/api/sports/bets", {
-        method: "POST",
-        body: JSON.stringify({
-          event_id: state.selectedBet.eventId,
-          market: state.selectedBet.market,
-          selection: state.selectedBet.selection,
-          stake,
-        }),
-      });
+      let res;
+      if (state.slipItems.length === 1) {
+        const single = state.slipItems[0];
+        res = await api("/api/sports/bets", {
+          method: "POST",
+          body: JSON.stringify({
+            event_id: single.eventId,
+            market: single.market,
+            selection: single.selection,
+            stake,
+          }),
+        });
+      } else {
+        res = await api("/api/sports/express", {
+          method: "POST",
+          body: JSON.stringify({
+            legs: state.slipItems.map((it) => ({
+              event_id: it.eventId,
+              market: it.market,
+              selection: it.selection,
+            })),
+            stake,
+          }),
+        });
+      }
       setBalance(res.new_balance);
       toast(res.message, "success");
       haptic("success");
-      closeBetSlip();
+      clearSlip();
       await Promise.all([loadMe(), loadMyBets(), loadTransactions()]);
     } catch (err) {
       toast(err.message, "error");
@@ -1071,11 +1222,7 @@
       b.classList.toggle("active", b.dataset.tab === tab);
     });
 
-    if (tab !== "sports") {
-      document.getElementById("bet-slip").classList.add("hidden");
-    } else if (state.selectedBet) {
-      document.getElementById("bet-slip").classList.remove("hidden");
-    }
+    renderSlipUI();
 
     if (tab === "inventory") loadInventory();
     if (tab === "sports") loadEvents();
@@ -1160,7 +1307,20 @@
     }
   });
 
-  document.getElementById("close-slip-btn").addEventListener("click", closeBetSlip);
+  document.getElementById("coupon-bar-info").addEventListener("click", () => {
+    state.slipExpanded = true;
+    renderSlipUI();
+  });
+  document.getElementById("coupon-expand-btn").addEventListener("click", () => {
+    state.slipExpanded = true;
+    renderSlipUI();
+  });
+  document.getElementById("coupon-clear-mini").addEventListener("click", clearSlip);
+  document.getElementById("clear-slip-btn").addEventListener("click", clearSlip);
+  document.getElementById("collapse-slip-btn").addEventListener("click", () => {
+    state.slipExpanded = false;
+    renderSlipUI();
+  });
   document.getElementById("slip-stake-input").addEventListener("input", updateSlipPotential);
   document.getElementById("place-bet-btn").addEventListener("click", submitBet);
 

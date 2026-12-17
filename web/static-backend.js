@@ -1,7 +1,10 @@
 (() => {
   const STORAGE_KEY = "gift_zona_static_v2";
   const LEGACY_KEY = "gift_zona_static_v1";
+  const KHL_STANDINGS_KEY = "gift_zona_khl_standings_v1";
   const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports";
+  const KHL_EVENTS_URL = "https://khl.api.webcaster.pro/api/khl_mobile/events_v2.json";
+  const KHL_TABLES_URL = "https://khl.api.webcaster.pro/api/khl_mobile/tables_v2.json";
   const STARTING_BALANCE = 1000;
   const DAILY_BONUS = 250;
   const REFERRAL_BONUS = 150;
@@ -145,6 +148,7 @@
       live_drops: legacy?.live_drops || starterDrops.reverse(),
       events: [],
       bets: [],
+      express_bets: [],
       redeemed_promos: legacy?.redeemed_promos || [],
       promocodes: {
         GIFTZONA: { reward: 300, active: true },
@@ -166,7 +170,11 @@
   function loadDb() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed.express_bets)) parsed.express_bets = [];
+        return parsed;
+      }
     } catch (_) {}
     const fresh = initialDb();
     saveDb(fresh);
@@ -358,30 +366,246 @@
     ];
   }
 
-  function settleEventBetsInDb(db, ev, sh, sa) {
+  // --- KHL Real Feed + Poisson Odds ---
+  function poissonProbs(lam, maxK = 10) {
+    const probs = [];
+    const expNeg = Math.exp(-lam);
+    let fact = 1;
+    for (let k = 0; k <= maxK; k++) {
+      if (k > 0) fact *= k;
+      probs.push((expNeg * Math.pow(lam, k)) / fact);
+    }
+    return probs;
+  }
+
+  function probToOdd(prob, margin = 1.05, lo = 1.18, hi = 11.0) {
+    const safeP = Math.max(0.03, Math.min(0.92, prob));
+    const val = Math.max(lo, Math.min(hi, 1 / (safeP * margin)));
+    return Number(val.toFixed(2));
+  }
+
+  function computeKhlOdds(homeStats, awayStats) {
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const hGp = homeStats?.gp > 0 ? homeStats.gp : 0;
+    const aGp = awayStats?.gp > 0 ? awayStats.gp : 0;
+    const hGf = hGp ? homeStats.gf / hGp : 2.65;
+    const hGa = hGp ? homeStats.ga / hGp : 2.65;
+    const aGf = aGp ? awayStats.gf / aGp : 2.65;
+    const aGa = aGp ? awayStats.ga / aGp : 2.65;
+
+    const lamH = clamp(0.55 * hGf + 0.45 * aGa + 0.25, 1.3, 4.4);
+    const lamA = clamp(0.55 * aGf + 0.45 * hGa - 0.10, 1.1, 4.2);
+    const ph = poissonProbs(lamH, 10);
+    const pa = poissonProbs(lamA, 10);
+    const totalLine = lamH + lamA >= 5.35 ? 5.5 : 4.5;
+
+    let pHome = 0, pDraw = 0, pAway = 0, pOver = 0, pHm = 0, pAm = 0;
+    for (let k1 = 0; k1 < ph.length; k1++) {
+      for (let k2 = 0; k2 < pa.length; k2++) {
+        const p = ph[k1] * pa[k2];
+        if (k1 > k2) pHome += p;
+        else if (k1 === k2) pDraw += p;
+        else pAway += p;
+        if (k1 + k2 > totalLine) pOver += p;
+        if (k1 - k2 >= 2) pHm += p;
+        if (k2 - k1 >= 2) pAm += p;
+      }
+    }
+    const norm = pHome + pDraw + pAway || 1;
+    pHome /= norm;
+    pDraw /= norm;
+    pAway /= norm;
+    const pUnder = Math.max(0.05, 1 - pOver);
+
+    let spreadHome, spreadAway, oddsSpreadHome, oddsSpreadAway;
+    if (pHome >= pAway) {
+      spreadHome = -1.5;
+      spreadAway = 1.5;
+      oddsSpreadHome = probToOdd(pHm, 1.06, 1.35, 5.8);
+      oddsSpreadAway = probToOdd(1 - pHm, 1.06, 1.18, 3.8);
+    } else {
+      spreadHome = 1.5;
+      spreadAway = -1.5;
+      oddsSpreadAway = probToOdd(pAm, 1.06, 1.35, 5.8);
+      oddsSpreadHome = probToOdd(1 - pAm, 1.06, 1.18, 3.8);
+    }
+
+    return {
+      odds_home: probToOdd(pHome),
+      odds_draw: probToOdd(pDraw, 1.05, 2.8, 6.5),
+      odds_away: probToOdd(pAway),
+      total_line: totalLine,
+      odds_over: probToOdd(pOver, 1.06, 1.45, 2.95),
+      odds_under: probToOdd(pUnder, 1.06, 1.45, 2.95),
+      spread_home: spreadHome,
+      odds_spread_home: oddsSpreadHome,
+      spread_away: spreadAway,
+      odds_spread_away: oddsSpreadAway,
+    };
+  }
+
+  async function fetchKhlStandings() {
+    try {
+      const cachedRaw = localStorage.getItem(KHL_STANDINGS_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && Date.now() - cached.ts < 6 * 3600 * 1000 && cached.data) {
+          return cached.data;
+        }
+      }
+      const resp = await fetch(`${KHL_TABLES_URL}?locale=ru`);
+      if (!resp.ok) return {};
+      const tables = await resp.json();
+      let bestId = -1;
+      let bestReg = [];
+      for (const s of tables || []) {
+        for (const st of s.stages || []) {
+          if (st.regular?.length && Number(st.id) > bestId) {
+            bestId = Number(st.id);
+            bestReg = st.regular;
+          }
+        }
+      }
+      const map = {};
+      for (const r of bestReg) {
+        map[String(r.id)] = {
+          gp: Number(r.gp || 0),
+          pts: Number(r.pts || 0),
+          gf: Number(r.gf || 0),
+          ga: Number(r.ga || 0),
+          record: `${r.pts || 0} очк.`,
+        };
+      }
+      if (Object.keys(map).length) {
+        localStorage.setItem(KHL_STANDINGS_KEY, JSON.stringify({ ts: Date.now(), data: map }));
+      }
+      return map;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function parseKhlEvents(rawList, standingsMap) {
+    const out = [];
+    for (const w of rawList || []) {
+      const ev = w?.event;
+      if (!ev || !ev.id || !ev.team_a?.name || !ev.team_b?.name) continue;
+      const sk = String(ev.game_state_key || "not_yet_started");
+      const normStatus = sk === "finished" ? "finished" : sk === "not_yet_started" ? "upcoming" : "live";
+      const startIso = ev.start_at ? new Date(Number(ev.start_at)).toISOString() : "";
+      const nums = String(ev.score || "").match(/\d+/g) || [];
+      const sh = nums.length >= 2 ? Number(nums[0]) : 0;
+      const sa = nums.length >= 2 ? Number(nums[1]) : 0;
+      const matchClock =
+        normStatus === "finished"
+          ? "Завершён"
+          : normStatus === "live"
+          ? ev.period
+            ? `${ev.period}-й пер.`
+            : "В игре"
+          : "";
+      const stA = standingsMap[String(ev.team_a.id)] || null;
+      const stB = standingsMap[String(ev.team_b.id)] || null;
+      const odds = computeKhlOdds(stA, stB);
+
+      out.push({
+        external_id: `khl:${ev.id}`,
+        sport: "hockey",
+        sport_label: SPORT_LABELS.hockey,
+        league: "КХЛ",
+        team_home: ev.team_a.name.trim(),
+        team_away: ev.team_b.name.trim(),
+        home_logo: ev.team_a.image || "",
+        away_logo: ev.team_b.image || "",
+        home_color: "",
+        away_color: "",
+        home_record: stA ? stA.record : "",
+        away_record: stB ? stB.record : "",
+        start_time: startIso,
+        status: normStatus,
+        score_home: sh,
+        score_away: sa,
+        match_clock: matchClock,
+        odds_provider: "КХЛ • Линия",
+        ...odds,
+      });
+    }
+    return out;
+  }
+
+  async function fetchKhlEvents() {
+    try {
+      const yest = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const [standings, resp] = await Promise.all([
+        fetchKhlStandings(),
+        fetch(`${KHL_EVENTS_URL}?locale=ru&q[s]=start_at+asc&q[start_at_gteq]=${yest}`),
+      ]);
+      if (!resp.ok) return [];
+      const json = await resp.json();
+      return parseKhlEvents(json, standings);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function resolveSelection(ev, market, selection) {
+    let odds = null;
+    let label = "";
+    if (market === "1X2") {
+      if (selection === "home") { odds = ev.odds_home; label = `П1 (${ev.team_home})`; }
+      if (selection === "draw") { odds = ev.odds_draw; label = "Ничья (Х)"; }
+      if (selection === "away") { odds = ev.odds_away; label = `П2 (${ev.team_away})`; }
+    } else if (market === "TOTAL") {
+      if (selection === "over") { odds = ev.odds_over; label = `ТБ ${ev.total_line}`; }
+      if (selection === "under") { odds = ev.odds_under; label = `ТМ ${ev.total_line}`; }
+    } else if (market === "SPREAD") {
+      const fmt = (n) => (Number(n) > 0 ? `+${Number(n)}` : String(Number(n)));
+      if (selection === "spread_home" && ev.spread_home != null) {
+        odds = ev.odds_spread_home;
+        label = `Ф1 (${fmt(ev.spread_home)})`;
+      }
+      if (selection === "spread_away" && ev.spread_away != null) {
+        odds = ev.odds_spread_away;
+        label = `Ф2 (${fmt(ev.spread_away)})`;
+      }
+    }
+    if (!odds || odds <= 1.0) throw new Error("Выбранный исход недоступен");
+    return { odds: Number(odds), label };
+  }
+
+  function evaluateOutcome(market, selection, sh, sa, ev) {
     const total = sh + sa;
+    if (market === "1X2") {
+      if (selection === "home" && sh > sa) return "won";
+      if (selection === "draw" && sh === sa) return "won";
+      if (selection === "away" && sh < sa) return "won";
+      return "lost";
+    }
+    if (market === "TOTAL" && ev.total_line != null) {
+      if (total === ev.total_line) return "refunded";
+      if (selection === "over" && total > ev.total_line) return "won";
+      if (selection === "under" && total < ev.total_line) return "won";
+      return "lost";
+    }
+    if (market === "SPREAD") {
+      if (selection === "spread_home" && ev.spread_home != null) {
+        const diff = sh + Number(ev.spread_home) - sa;
+        return diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
+      }
+      if (selection === "spread_away" && ev.spread_away != null) {
+        const diff = sa + Number(ev.spread_away) - sh;
+        return diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
+      }
+    }
+    return "lost";
+  }
+
+  function settleEventBetsInDb(db, ev, sh, sa) {
     let count = 0;
     for (const b of db.bets) {
       if (b.event_id !== ev.id || b.status !== "pending") continue;
       count += 1;
-      let outcome = "lost";
-      if (b.market === "1X2") {
-        if (b.selection === "home" && sh > sa) outcome = "won";
-        else if (b.selection === "draw" && sh === sa) outcome = "won";
-        else if (b.selection === "away" && sh < sa) outcome = "won";
-      } else if (b.market === "TOTAL" && ev.total_line != null) {
-        if (total === ev.total_line) outcome = "refunded";
-        else if (b.selection === "over" && total > ev.total_line) outcome = "won";
-        else if (b.selection === "under" && total < ev.total_line) outcome = "won";
-      } else if (b.market === "SPREAD") {
-        if (b.selection === "spread_home" && ev.spread_home != null) {
-          const diff = sh + Number(ev.spread_home) - sa;
-          outcome = diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
-        } else if (b.selection === "spread_away" && ev.spread_away != null) {
-          const diff = sa + Number(ev.spread_away) - sh;
-          outcome = diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
-        }
-      }
+      const outcome = evaluateOutcome(b.market, b.selection, sh, sa, ev);
       b.status = outcome;
       if (outcome === "won") {
         b.payout = b.potential_win;
@@ -392,6 +616,40 @@
         b.payout = b.stake;
         db.user.balance += b.payout;
         addTx(db, "bet_refund", b.payout, `Возврат ставки: ${ev.team_home} ${sh}:${sa} ${ev.team_away}`);
+      }
+    }
+
+    for (const exp of db.express_bets || []) {
+      if (exp.status !== "pending") continue;
+      let touched = false;
+      for (const leg of exp.legs || []) {
+        if (leg.event_id === ev.id && leg.status === "pending") {
+          leg.status = evaluateOutcome(leg.market, leg.selection, sh, sa, ev);
+          touched = true;
+        }
+      }
+      if (!touched) continue;
+
+      if (exp.legs.some((l) => l.status === "lost")) {
+        exp.status = "lost";
+        exp.payout = 0;
+        count += 1;
+      } else if (!exp.legs.some((l) => l.status === "pending")) {
+        const wonLegs = exp.legs.filter((l) => l.status === "won");
+        count += 1;
+        if (wonLegs.length === 0) {
+          exp.status = "refunded";
+          exp.payout = exp.stake;
+          db.user.balance += exp.payout;
+          addTx(db, "bet_refund", exp.payout, `Возврат экспресса #${exp.id}`);
+        } else {
+          const effOdds = Number(wonLegs.reduce((acc, l) => acc * l.odds, 1).toFixed(2));
+          exp.status = "won";
+          exp.payout = Math.round(exp.stake * effOdds);
+          db.user.balance += exp.payout;
+          db.user.total_won += exp.payout;
+          addTx(db, "bet_win", exp.payout, `Выигрыш экспресса #${exp.id} (${exp.legs.length} соб. @ ×${effOdds.toFixed(2)})`);
+        }
       }
     }
     return count;
@@ -407,8 +665,8 @@
     const specs = buildFeedSpecs();
     const fetchedMap = new Map();
 
-    await Promise.allSettled(
-      specs.map(async ([sport, league, url]) => {
+    await Promise.allSettled([
+      ...specs.map(async ([sport, league, url]) => {
         const resp = await fetch(url);
         if (!resp.ok) return;
         const json = await resp.json();
@@ -419,8 +677,13 @@
             fetchedMap.set(ev.external_id, ev);
           }
         }
-      })
-    );
+      }),
+      fetchKhlEvents().then((khlList) => {
+        for (const ev of khlList) {
+          fetchedMap.set(ev.external_id, ev);
+        }
+      }),
+    ]);
 
     if (fetchedMap.size === 0) {
       return { skipped: false, total: db.events.length, settled_bets_count: 0 };
@@ -673,27 +936,7 @@
       if (!ev) throw new Error("Матч не найден");
       if (ev.status !== "upcoming" && ev.status !== "live") throw new Error("Приём ставок закрыт");
 
-      let odds = null;
-      let label = "";
-      if (body.market === "1X2") {
-        if (body.selection === "home") { odds = ev.odds_home; label = `П1 (${ev.team_home})`; }
-        if (body.selection === "draw") { odds = ev.odds_draw; label = "Ничья (Х)"; }
-        if (body.selection === "away") { odds = ev.odds_away; label = `П2 (${ev.team_away})`; }
-      } else if (body.market === "TOTAL") {
-        if (body.selection === "over") { odds = ev.odds_over; label = `ТБ ${ev.total_line}`; }
-        if (body.selection === "under") { odds = ev.odds_under; label = `ТМ ${ev.total_line}`; }
-      } else if (body.market === "SPREAD") {
-        const fmt = (n) => (Number(n) > 0 ? `+${Number(n)}` : String(Number(n)));
-        if (body.selection === "spread_home" && ev.spread_home != null) {
-          odds = ev.odds_spread_home;
-          label = `Ф1 (${fmt(ev.spread_home)})`;
-        }
-        if (body.selection === "spread_away" && ev.spread_away != null) {
-          odds = ev.odds_spread_away;
-          label = `Ф2 (${fmt(ev.spread_away)})`;
-        }
-      }
-      if (!odds || odds <= 1.0) throw new Error("Выбранный исход недоступен");
+      const { odds, label } = resolveSelection(ev, body.market, body.selection);
       if (db.user.balance < stake) throw new Error(`Недостаточно звёзд. Баланс: ${db.user.balance} ⭐`);
 
       db.user.balance -= stake;
@@ -701,6 +944,7 @@
       const pot = Math.round(stake * odds);
       const bet = {
         id: nextId(db),
+        bet_type: "single",
         event_id: ev.id,
         sport: ev.sport,
         sport_label: ev.sport_label,
@@ -734,21 +978,113 @@
       };
     }
 
+    if (pathname === "/api/sports/express" && method === "POST") {
+      const stake = Number(body.stake || 0);
+      const legsReq = Array.isArray(body.legs) ? body.legs : [];
+      if (stake < 10) throw new Error("Минимальная ставка — 10 ⭐");
+      if (legsReq.length < 2 || legsReq.length > 10) throw new Error("В экспрессе должно быть от 2 до 10 событий");
+
+      const seen = new Set();
+      let oddsProd = 1;
+      const resolvedLegs = [];
+
+      for (const l of legsReq) {
+        const eid = Number(l.event_id);
+        if (seen.has(eid)) throw new Error("В один экспресс нельзя добавить два исхода из одного матча");
+        seen.add(eid);
+        const ev = db.events.find((e) => e.id === eid);
+        if (!ev) throw new Error("Матч не найден");
+        if (ev.status !== "upcoming" && ev.status !== "live") {
+          throw new Error(`Приём ставок на матч ${ev.team_home} — ${ev.team_away} закрыт`);
+        }
+        const { odds, label } = resolveSelection(ev, l.market, l.selection);
+        oddsProd *= odds;
+        resolvedLegs.push({
+          event_id: ev.id,
+          sport: ev.sport,
+          sport_label: ev.sport_label,
+          league: ev.league,
+          team_home: ev.team_home,
+          team_away: ev.team_away,
+          home_logo: ev.home_logo || "",
+          away_logo: ev.away_logo || "",
+          score_home: ev.score_home,
+          score_away: ev.score_away,
+          event_status: ev.status,
+          market: l.market,
+          selection: l.selection,
+          selection_label: label,
+          odds,
+          status: "pending",
+        });
+      }
+
+      const totalOdds = Number(oddsProd.toFixed(2));
+      const pot = Math.round(stake * totalOdds);
+      if (db.user.balance < stake) throw new Error(`Недостаточно звёзд. Баланс: ${db.user.balance} ⭐`);
+
+      db.user.balance -= stake;
+      db.user.total_wagered += stake;
+      const exp = {
+        id: nextId(db),
+        bet_type: "express",
+        total_odds: totalOdds,
+        stake,
+        potential_win: pot,
+        payout: 0,
+        status: "pending",
+        legs: resolvedLegs,
+        created_at: nowIso,
+      };
+      db.express_bets = db.express_bets || [];
+      db.express_bets.unshift(exp);
+      addTx(db, "bet_place", -stake, `Экспресс (${resolvedLegs.length} соб. @ ×${totalOdds.toFixed(2)})`);
+      saveDb(db);
+      return {
+        express: exp,
+        new_balance: db.user.balance,
+        message: `Экспресс (${resolvedLegs.length} соб. @ ×${totalOdds.toFixed(2)}) на ${stake} ⭐ принят! Возможный выигрыш: ${pot} ⭐`,
+      };
+    }
+
     if (pathname === "/api/sports/bets" && method === "GET") {
-      const enriched = db.bets.map((b) => {
+      const singles = db.bets.map((b) => {
         const ev = db.events.find((e) => e.id === b.event_id);
-        return ev
-          ? {
-              ...b,
-              score_home: ev.score_home,
-              score_away: ev.score_away,
-              event_status: ev.status,
-              home_logo: ev.home_logo || b.home_logo || "",
-              away_logo: ev.away_logo || b.away_logo || "",
-            }
-          : b;
+        return {
+          ...b,
+          bet_type: "single",
+          score_home: ev ? ev.score_home : b.score_home,
+          score_away: ev ? ev.score_away : b.score_away,
+          event_status: ev ? ev.status : b.event_status,
+          home_logo: (ev && ev.home_logo) || b.home_logo || "",
+          away_logo: (ev && ev.away_logo) || b.away_logo || "",
+        };
       });
-      return { bets: enriched };
+      const expresses = (db.express_bets || []).map((exp) => ({
+        ...exp,
+        bet_type: "express",
+        legs: (exp.legs || []).map((l) => {
+          const ev = db.events.find((e) => e.id === l.event_id);
+          return ev
+            ? {
+                ...l,
+                score_home: ev.score_home,
+                score_away: ev.score_away,
+                event_status: ev.status,
+                home_logo: ev.home_logo || l.home_logo || "",
+                away_logo: ev.away_logo || l.away_logo || "",
+              }
+            : l;
+        }),
+      }));
+      const combined = [...singles, ...expresses];
+      combined.sort((a, b) => {
+        const pa = a.status === "pending" ? 0 : 1;
+        const pb = b.status === "pending" ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      });
+      return { bets: combined };
     }
 
     if (pathname === "/api/bonus/daily" && method === "POST") {

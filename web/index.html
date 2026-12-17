@@ -57,7 +57,7 @@
           <div>
             <div class="sports-title-row">
               <h1>Спорт • Линия</h1>
-              <span class="real-odds-badge"><span class="live-dot-sm"></span>DraftKings • ESPN</span>
+              <span class="real-odds-badge"><span class="live-dot-sm"></span>DraftKings • КХЛ • ESPN</span>
             </div>
             <p class="muted small">Настоящие матчи, реальные коэффициенты и авторасчёт</p>
           </div>
@@ -72,7 +72,8 @@
         <div id="sports-filters" class="chips-scroll">
           <button class="chip active" data-filter="all">Все <span class="chip-cnt" data-cnt="all"></span></button>
           <button class="chip" data-filter="live">🔴 LIVE <span class="chip-cnt" data-cnt="live"></span></button>
-          <button class="chip" data-filter="hockey">🏒 Хоккей <span class="chip-cnt" data-cnt="hockey"></span></button>
+          <button class="chip" data-filter="khl">🏒 КХЛ <span class="chip-cnt" data-cnt="khl"></span></button>
+          <button class="chip" data-filter="nhl">🏒 NHL <span class="chip-cnt" data-cnt="nhl"></span></button>
           <button class="chip" data-filter="football">⚽ Футбол <span class="chip-cnt" data-cnt="football"></span></button>
           <button class="chip" data-filter="basketball">🏀 Баскетбол <span class="chip-cnt" data-cnt="basketball"></span></button>
           <button class="chip" data-filter="nfl">🏈 NFL <span class="chip-cnt" data-cnt="nfl"></span></button>
@@ -263,19 +264,36 @@
     </div>
   </div>
 
-  <!-- Bet Slip Bottom Sheet -->
+  <!-- Floating Compact Coupon Bar -->
+  <div id="coupon-bar" class="coupon-bar hidden">
+    <div id="coupon-bar-info" class="coupon-bar-info">
+      <span id="coupon-bar-type" class="slip-market-badge">ОРДИНАР</span>
+      <span id="coupon-bar-odds" class="coupon-bar-odds">× 2.00</span>
+    </div>
+    <div class="coupon-bar-actions">
+      <button id="coupon-clear-mini" class="btn btn-sm btn-ghost" type="button" title="Очистить купон">✕</button>
+      <button id="coupon-expand-btn" class="btn btn-sm btn-primary" type="button">Оформить ▲</button>
+    </div>
+  </div>
+
+  <!-- Bet Slip Bottom Sheet (Single & Express) -->
   <div id="bet-slip" class="bet-slip hidden">
     <div class="bet-slip-head">
       <div class="slip-head-info">
         <div class="slip-top-meta">
-          <span id="slip-market-badge" class="slip-market-badge">1Х2</span>
-          <span id="slip-league" class="slip-league">Лига</span>
+          <span id="slip-market-badge" class="slip-market-badge">ОРДИНАР</span>
+          <span id="slip-total-odds" class="slip-total-odds">× 2.00</span>
         </div>
-        <div id="slip-match" class="slip-match">Матч</div>
-        <div id="slip-selection" class="slip-selection">Исход @ 2.00</div>
+        <div id="slip-express-hint" class="slip-hint">Нажмите на кэф в другом матче, чтобы собрать Экспресс</div>
       </div>
-      <button id="close-slip-btn" class="icon-btn" type="button">✕</button>
+      <div class="slip-head-actions">
+        <button id="clear-slip-btn" class="btn btn-sm btn-ghost" type="button">Очистить</button>
+        <button id="collapse-slip-btn" class="icon-btn" type="button" title="Свернуть купон">▼</button>
+      </div>
     </div>
+
+    <div id="slip-legs-list" class="slip-legs-list"></div>
+
     <div class="slip-stake-row">
       <input id="slip-stake-input" type="number" min="10" step="10" value="100" />
       <div class="slip-chips">

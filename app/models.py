@@ -16,6 +16,17 @@ class PlaceBetRequest(BaseModel):
     stake: int = Field(..., ge=10, le=1000000)
 
 
+class ExpressLegRequest(BaseModel):
+    event_id: int
+    market: Literal["1X2", "TOTAL", "SPREAD"]
+    selection: Literal["home", "draw", "away", "over", "under", "spread_home", "spread_away"]
+
+
+class PlaceExpressBetRequest(BaseModel):
+    legs: list[ExpressLegRequest] = Field(..., min_length=2, max_length=10)
+    stake: int = Field(..., ge=10, le=1000000)
+
+
 class RedeemPromoRequest(BaseModel):
     code: str = Field(..., min_length=2, max_length=32)
 

@@ -13,6 +13,7 @@ from app.auth import InitDataError, verify_telegram_init_data
 from app.config import settings
 from app.services import sports_service
 from app.services.espn_provider import american_to_decimal, parse_espn_scoreboard
+from app.services.khl_provider import compute_khl_odds, parse_khl_events
 from main import create_app
 
 
@@ -314,7 +315,11 @@ def test_sports_filtering_betting_and_settlement(client, monkeypatch):
     async def mock_fetch():
         return [dict(item) for item in fake_feed]
 
+    async def mock_khl_empty():
+        return []
+
     monkeypatch.setattr(sports_service, "fetch_all_real_events", mock_fetch)
+    monkeypatch.setattr(sports_service, "fetch_khl_events", mock_khl_empty)
 
     r_refresh = client.post("/api/sports/refresh")
     assert r_refresh.status_code == 200
@@ -401,3 +406,209 @@ def test_bonuses_faucet_and_promocode(client):
 
     r_p2 = client.post("/api/promo/redeem", json={"code": "GIFTZONA"})
     assert r_p2.status_code == 400
+
+
+def test_khl_parser_and_odds():
+    standings = {
+        16: {"gp": 34, "pts": 53, "gf": 110, "ga": 63, "record": "53 очк."},
+        40: {"gp": 34, "pts": 28, "gf": 72, "ga": 112, "record": "28 очк."},
+    }
+    odds = compute_khl_odds(standings[16], standings[40])
+    assert odds["odds_home"] < odds["odds_away"]
+    assert odds["odds_draw"] >= 2.80
+    assert odds["total_line"] in (4.5, 5.5)
+    assert odds["spread_home"] == -1.5
+
+    raw = [
+        {
+            "event": {
+                "id": 3001603,
+                "game_state_key": "not_yet_started",
+                "period": None,
+                "start_at": 1797514200000,
+                "score": "0:0",
+                "team_a": {"id": 16, "name": "ЦСКА", "image": "https://cdn.example/cska.png"},
+                "team_b": {"id": 40, "name": "Адмирал", "image": "https://cdn.example/adm.png"},
+            }
+        },
+        {
+            "event": {
+                "id": 3001591,
+                "game_state_key": "finished",
+                "period": 3,
+                "start_at": 1797429600000,
+                "score": "6:3",
+                "team_a": {"id": 10, "name": "Автомобилист", "image": ""},
+                "team_b": {"id": 20, "name": "Нефтехимик", "image": ""},
+            }
+        },
+    ]
+    parsed = parse_khl_events(raw, standings)
+    assert len(parsed) == 2
+    assert parsed[0]["external_id"] == "khl:3001603"
+    assert parsed[0]["league"] == "КХЛ"
+    assert parsed[0]["team_home"] == "ЦСКА"
+    assert parsed[0]["home_record"] == "53 очк."
+    assert parsed[0]["status"] == "upcoming"
+    assert parsed[1]["status"] == "finished"
+    assert parsed[1]["score_home"] == 6
+    assert parsed[1]["score_away"] == 3
+
+
+def test_express_bets_lifecycle(client, monkeypatch):
+    sports_service.reset_sync_cache()
+
+    feed = [
+        {
+            "external_id": "khl:9001",
+            "sport": "hockey",
+            "league": "КХЛ",
+            "team_home": "СКА",
+            "team_away": "Авангард",
+            "start_time": "2026-12-18T15:00Z",
+            "status": "upcoming",
+            "score_home": 0,
+            "score_away": 0,
+            "match_clock": "",
+            "odds_home": 2.00,
+            "odds_draw": 4.00,
+            "odds_away": 3.10,
+            "total_line": 5.5,
+            "odds_over": 1.95,
+            "odds_under": 1.85,
+            "spread_home": -1.5,
+            "odds_spread_home": 2.60,
+            "spread_away": 1.5,
+            "odds_spread_away": 1.50,
+            "odds_provider": "КХЛ • Линия",
+        },
+        {
+            "external_id": "khl:9002",
+            "sport": "hockey",
+            "league": "КХЛ",
+            "team_home": "ЦСКА",
+            "team_away": "Спартак",
+            "start_time": "2026-12-18T16:30Z",
+            "status": "upcoming",
+            "score_home": 0,
+            "score_away": 0,
+            "match_clock": "",
+            "odds_home": 1.80,
+            "odds_draw": 3.90,
+            "odds_away": 3.40,
+            "total_line": 5.0,
+            "odds_over": 1.90,
+            "odds_under": 1.90,
+            "odds_provider": "КХЛ • Линия",
+        },
+        {
+            "external_id": "khl:9003",
+            "sport": "hockey",
+            "league": "КХЛ",
+            "team_home": "Локомотив",
+            "team_away": "Динамо М",
+            "start_time": "2026-12-18T17:00Z",
+            "status": "upcoming",
+            "score_home": 0,
+            "score_away": 0,
+            "match_clock": "",
+            "odds_home": 2.20,
+            "odds_draw": 3.70,
+            "odds_away": 2.80,
+            "total_line": 4.5,
+            "odds_over": 1.85,
+            "odds_under": 1.95,
+            "odds_provider": "КХЛ • Линия",
+        },
+    ]
+
+    async def mock_espn():
+        return []
+
+    async def mock_khl():
+        return [dict(x) for x in feed]
+
+    monkeypatch.setattr(sports_service, "fetch_all_real_events", mock_espn)
+    monkeypatch.setattr(sports_service, "fetch_khl_events", mock_khl)
+
+    client.post("/api/sports/refresh")
+    evs = client.get("/api/sports/events?sport=hockey").json()["events"]
+    assert len(evs) == 3
+    e1, e2, e3 = evs[0], evs[1], evs[2]
+
+    # 1 leg rejected
+    r_one = client.post(
+        "/api/sports/express",
+        json={"legs": [{"event_id": e1["id"], "market": "1X2", "selection": "home"}], "stake": 100},
+    )
+    assert r_one.status_code == 422
+
+    # Duplicate event_id rejected
+    r_dup = client.post(
+        "/api/sports/express",
+        json={
+            "legs": [
+                {"event_id": e1["id"], "market": "1X2", "selection": "home"},
+                {"event_id": e1["id"], "market": "TOTAL", "selection": "over"},
+            ],
+            "stake": 100,
+        },
+    )
+    assert r_dup.status_code == 400
+
+    # Place winning 3-leg express (leg 2 will refund on total 5.0 -> eff_odds = 2.00 * 2.20 = 4.40)
+    r_exp = client.post(
+        "/api/sports/express",
+        json={
+            "legs": [
+                {"event_id": e1["id"], "market": "1X2", "selection": "home"},      # 2.00
+                {"event_id": e2["id"], "market": "TOTAL", "selection": "over"},    # 1.90 (total=5.0 -> refund!)
+                {"event_id": e3["id"], "market": "1X2", "selection": "home"},      # 2.20
+            ],
+            "stake": 100,
+        },
+    )
+    assert r_exp.status_code == 200
+    assert r_exp.json()["express"]["total_odds"] == round(2.00 * 1.90 * 2.20, 2)
+
+    # Also place a 2-leg express that will lose on e1
+    r_exp_lose = client.post(
+        "/api/sports/express",
+        json={
+            "legs": [
+                {"event_id": e1["id"], "market": "1X2", "selection": "away"},      # will lose
+                {"event_id": e3["id"], "market": "1X2", "selection": "home"},
+            ],
+            "stake": 100,
+        },
+    )
+    assert r_exp_lose.status_code == 200
+
+    # Finish e1 (3:1 -> home wins, losing express immediately settles as lost!)
+    feed[0]["status"] = "finished"
+    feed[0]["score_home"] = 3
+    feed[0]["score_away"] = 1
+    client.post("/api/sports/refresh")
+
+    bets_mid = client.get("/api/sports/bets").json()["bets"]
+    exp_win_mid = next(b for b in bets_mid if b["id"] == r_exp.json()["express"]["id"])
+    exp_lose_mid = next(b for b in bets_mid if b["id"] == r_exp_lose.json()["express"]["id"])
+    assert exp_win_mid["status"] == "pending"
+    assert exp_lose_mid["status"] == "lost"
+
+    # Finish e2 (3:2 -> total 5 == 5.0 -> refunded) & e3 (2:1 -> home wins!)
+    feed[1]["status"] = "finished"
+    feed[1]["score_home"] = 3
+    feed[1]["score_away"] = 2
+    feed[2]["status"] = "finished"
+    feed[2]["score_home"] = 2
+    feed[2]["score_away"] = 1
+    client.post("/api/sports/refresh")
+
+    bets_final = client.get("/api/sports/bets").json()["bets"]
+    exp_win_final = next(b for b in bets_final if b["id"] == r_exp.json()["express"]["id"])
+    assert exp_win_final["status"] == "won"
+    assert exp_win_final["payout"] == round(100 * round(2.00 * 2.20, 2))
+
+    me = client.get("/api/me").json()
+    assert me["balance"] == 1000 - 200 + 440

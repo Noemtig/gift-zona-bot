@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models import (
     AdminWithdrawActionRequest,
     PlaceBetRequest,
+    PlaceExpressBetRequest,
     RedeemPromoRequest,
     SettleEventRequest,
     WithdrawRequest,
@@ -136,6 +137,18 @@ async def api_place_bet(
         event_id=payload.event_id,
         market=payload.market,
         selection=payload.selection,
+        stake=payload.stake,
+    )
+
+
+@router.post("/sports/express")
+async def api_place_express(
+    payload: PlaceExpressBetRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return await sports_service.place_express_bet(
+        user_id=user["id"],
+        legs=payload.legs,
         stake=payload.stake,
     )
 
