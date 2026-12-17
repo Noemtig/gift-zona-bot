@@ -71,3 +71,8 @@ class AdminCreatePromoRequest(BaseModel):
     code: str = Field(..., min_length=2, max_length=32)
     reward_stars: int = Field(..., ge=1, le=1000000)
     max_uses: int = Field(default=100, ge=1, le=100000)
+
+
+class SellBulkInventoryRequest(BaseModel):
+    sell_all: bool = False
+    inventory_ids: list[int] = Field(default_factory=list, max_length=500)

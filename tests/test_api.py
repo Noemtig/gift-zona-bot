@@ -807,3 +807,46 @@ def test_admin_rights_and_endpoints(client, monkeypatch):
     )
     assert r_redeem.status_code == 200
     assert r_redeem.json()["new_balance"] == 2150
+
+
+def test_inventory_bulk_sell(client):
+    cases = client.get("/api/cases").json()["cases"]
+    starter = next(c for c in cases if c["slug"] == "starter-box")
+
+    opened_items = []
+    for _ in range(4):
+        r = client.post(f"/api/cases/{starter['id']}/open")
+        assert r.status_code == 200
+        opened_items.append(r.json()["inventory_item"])
+
+    # Put item[0] on withdrawal -> must NOT be sold by selective or sell_all
+    r_wd = client.post(f"/api/inventory/{opened_items[0]['id']}/withdraw", json={"target_username": "@bulk_tester"})
+    assert r_wd.status_code == 200
+
+    # Selective sell of item[0] (withdraw_pending) + item[1] + item[2] -> only item[1] and item[2] sold
+    r_sel = client.post(
+        "/api/inventory/sell-bulk",
+        json={"sell_all": False, "inventory_ids": [opened_items[0]["id"], opened_items[1]["id"], opened_items[2]["id"]]},
+    )
+    assert r_sel.status_code == 200
+    d_sel = r_sel.json()
+    assert d_sel["sold_count"] == 2
+    assert set(d_sel["sold_ids"]) == {opened_items[1]["id"], opened_items[2]["id"]}
+    assert d_sel["earned"] == opened_items[1]["price_stars"] + opened_items[2]["price_stars"]
+
+    # Sell all remaining owned items -> only item[3] sold, item[0] remains withdraw_pending
+    r_all = client.post("/api/inventory/sell-bulk", json={"sell_all": True, "inventory_ids": []})
+    assert r_all.status_code == 200
+    d_all = r_all.json()
+    assert d_all["sold_count"] == 1
+    assert d_all["sold_ids"] == [opened_items[3]["id"]]
+
+    inv = client.get("/api/inventory").json()
+    assert inv["owned_count"] == 0
+    assert len(inv["items"]) == 1
+    assert inv["items"][0]["id"] == opened_items[0]["id"]
+    assert inv["items"][0]["status"] == "withdraw_pending"
+
+    # Selling again with no owned items returns 400
+    r_empty = client.post("/api/inventory/sell-bulk", json={"sell_all": True})
+    assert r_empty.status_code == 400

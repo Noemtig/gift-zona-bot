@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Gift Zona — Кейсы и Ставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -94,6 +94,44 @@
           <div>
             <h1>Мой инвентарь</h1>
             <p id="inventory-summary" class="muted">Загрузка...</p>
+          </div>
+        </div>
+
+        <div id="inventory-status-filters" class="chips-scroll">
+          <button class="chip active" data-inv-status="all" type="button">Все <span class="chip-cnt" data-inv-cnt="all"></span></button>
+          <button class="chip" data-inv-status="owned" type="button">📦 В наличии <span class="chip-cnt" data-inv-cnt="owned"></span></button>
+          <button class="chip" data-inv-status="withdraw_pending" type="button">⏳ На выводе <span class="chip-cnt" data-inv-cnt="withdraw_pending"></span></button>
+          <button class="chip" data-inv-status="withdrawn" type="button">✅ Выведены <span class="chip-cnt" data-inv-cnt="withdrawn"></span></button>
+        </div>
+
+        <div class="inv-controls-row">
+          <select id="inv-rarity-filter" class="inv-select" aria-label="Фильтр по редкости">
+            <option value="all">Все редкости</option>
+            <option value="common">Common</option>
+            <option value="rare">Rare</option>
+            <option value="epic">Epic</option>
+            <option value="legendary">Legendary</option>
+            <option value="mythic">Mythic</option>
+          </select>
+          <select id="inv-sort-select" class="inv-select" aria-label="Сортировка">
+            <option value="newest">Сначала новые</option>
+            <option value="price_desc">Сначала дорогие</option>
+            <option value="price_asc">Сначала дешёвые</option>
+          </select>
+        </div>
+
+        <div id="inv-bulk-bar" class="inv-bulk-bar hidden">
+          <div class="inv-bulk-top">
+            <button id="inv-select-mode-btn" type="button" class="btn btn-sm btn-ghost">☑ Выбрать</button>
+            <button id="inv-sell-all-btn" type="button" class="btn btn-sm btn-danger">💰 Продать всё</button>
+          </div>
+          <div id="inv-select-bar" class="inv-select-bar hidden">
+            <div id="inv-selected-summary" class="inv-select-meta">Выбрано: 0 шт. (0 ⭐)</div>
+            <div class="inv-select-actions">
+              <button id="inv-select-visible-btn" type="button" class="btn btn-sm btn-ghost">Выбрать видимые</button>
+              <button id="inv-clear-select-btn" type="button" class="btn btn-sm btn-ghost">Снять</button>
+              <button id="inv-sell-selected-btn" type="button" class="btn btn-sm btn-primary" disabled>💰 Продать выбранные</button>
+            </div>
           </div>
         </div>
 
@@ -377,7 +415,7 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="./static-backend.js?v=5"></script>
-  <script src="./app.js?v=5"></script>
+  <script src="./static-backend.js?v=6"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

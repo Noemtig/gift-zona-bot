@@ -15,6 +15,7 @@ from app.models import (
     PlaceBetRequest,
     PlaceExpressBetRequest,
     RedeemPromoRequest,
+    SellBulkInventoryRequest,
     SettleEventRequest,
     WithdrawRequest,
 )
@@ -78,6 +79,18 @@ async def api_open_case(case_id: int, user: dict[str, Any] = Depends(get_current
 @router.get("/inventory")
 async def api_inventory(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return await cases_service.get_inventory(user["id"])
+
+
+@router.post("/inventory/sell-bulk")
+async def api_sell_inventory_bulk(
+    payload: SellBulkInventoryRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return await cases_service.sell_inventory_bulk(
+        user["id"],
+        inventory_ids=payload.inventory_ids,
+        sell_all=payload.sell_all,
+    )
 
 
 @router.post("/inventory/{inventory_id}/sell")

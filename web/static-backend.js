@@ -1310,6 +1310,42 @@
       };
     }
 
+    if (pathname === "/api/inventory/sell-bulk" && method === "POST") {
+      const sellAll = Boolean(body.sell_all);
+      const rawIds = Array.isArray(body.inventory_ids) ? body.inventory_ids.map(Number) : [];
+      if (!sellAll && rawIds.length === 0) {
+        throw new Error("Выберите хотя бы один подарок для продажи");
+      }
+      const idSet = new Set(rawIds);
+      const targets = db.inventory.filter(
+        (i) => i.status === "owned" && (sellAll || idSet.has(Number(i.id)))
+      );
+      if (targets.length === 0) {
+        throw new Error("Нет доступных подарков для продажи");
+      }
+      let earned = 0;
+      const soldIds = [];
+      for (const item of targets) {
+        item.status = "sold";
+        earned += Number(item.price_stars || 0);
+        soldIds.push(item.id);
+      }
+      db.user.balance += earned;
+      const desc =
+        targets.length === 1
+          ? `Продажа подарка ${targets[0].emoji} ${targets[0].name}`
+          : `Массовая продажа подарков (${targets.length} шт.)`;
+      addTx(db, "gift_sell", earned, desc);
+      saveDb(db);
+      return {
+        sold_ids: soldIds,
+        sold_count: targets.length,
+        earned,
+        new_balance: db.user.balance,
+        message: `Продано подарков: ${targets.length} шт. на сумму +${earned} ⭐`,
+      };
+    }
+
     const sellMatch = pathname.match(/^\/api\/inventory\/(\d+)\/sell$/);
     if (sellMatch && method === "POST") {
       const iid = Number(sellMatch[1]);

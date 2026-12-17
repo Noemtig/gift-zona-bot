@@ -23,6 +23,13 @@
     activeTab: "cases",
     sportsFilter: "all",
     sportsSearch: "",
+    invStatusFilter: "all",
+    invRarityFilter: "all",
+    invSort: "newest",
+    invSelectMode: false,
+    invSelectedIds: new Set(),
+    invSellAllConfirming: false,
+    invSellAllConfirmTimer: null,
     soundEnabled: true,
     isSpinning: false,
     currentCase: null,
@@ -820,28 +827,148 @@
       .join("");
   }
 
+  function getWithdrawalTargetForItem(invId) {
+    const ws = state.inventory.withdrawals || [];
+    const match = ws.find(
+      (w) => Number(w.inventory_id) === Number(invId) && (w.status === "pending" || w.status === "approved")
+    );
+    return match ? match.target_username : "";
+  }
+
+  function getFilteredInventoryItems() {
+    const items = [...(state.inventory.items || [])];
+    const filtered = items.filter((item) => {
+      if (state.invStatusFilter !== "all" && item.status !== state.invStatusFilter) return false;
+      if (state.invRarityFilter !== "all" && item.rarity !== state.invRarityFilter) return false;
+      return true;
+    });
+    if (state.invSort === "price_desc") {
+      filtered.sort((a, b) => Number(b.price_stars) - Number(a.price_stars) || Number(b.id) - Number(a.id));
+    } else if (state.invSort === "price_asc") {
+      filtered.sort((a, b) => Number(a.price_stars) - Number(b.price_stars) || Number(b.id) - Number(a.id));
+    } else {
+      const rank = { owned: 0, withdraw_pending: 1, withdrawn: 2 };
+      filtered.sort(
+        (a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || Number(b.id) - Number(a.id)
+      );
+    }
+    return filtered;
+  }
+
+  function resetSellAllConfirm() {
+    state.invSellAllConfirming = false;
+    if (state.invSellAllConfirmTimer) {
+      clearTimeout(state.invSellAllConfirmTimer);
+      state.invSellAllConfirmTimer = null;
+    }
+  }
+
   function renderInventory() {
+    const allItems = state.inventory.items || [];
+    const ownedItems = allItems.filter((i) => i.status === "owned");
+    const ownedIds = new Set(ownedItems.map((i) => Number(i.id)));
+
+    for (const sid of Array.from(state.invSelectedIds)) {
+      if (!ownedIds.has(sid)) state.invSelectedIds.delete(sid);
+    }
+    if (!ownedItems.length) {
+      state.invSelectMode = false;
+      resetSellAllConfirm();
+    }
+
+    const pendingCount = allItems.filter((i) => i.status === "withdraw_pending").length;
+    const withdrawnCount = allItems.filter((i) => i.status === "withdrawn").length;
+
     const summary = document.getElementById("inventory-summary");
     summary.textContent = `В наличии: ${state.inventory.owned_count} шт. на сумму ${formatStars(
       state.inventory.total_owned_value
-    )} ⭐`;
+    )} ⭐${pendingCount ? ` • На выводе: ${pendingCount}` : ""}`;
 
-    const grid = document.getElementById("inventory-grid");
-    const items = state.inventory.items || [];
-    if (!items.length) {
-      grid.innerHTML = `<div class="card-block muted" style="grid-column:1/-1;">Инвентарь пуст. Откройте кейс!</div>`;
+    const invCnts = {
+      all: allItems.length,
+      owned: ownedItems.length,
+      withdraw_pending: pendingCount,
+      withdrawn: withdrawnCount,
+    };
+    Object.entries(invCnts).forEach(([k, val]) => {
+      const el = document.querySelector(`[data-inv-cnt="${k}"]`);
+      if (el) el.textContent = val ? String(val) : "";
+    });
+
+    const bulkBar = document.getElementById("inv-bulk-bar");
+    const selectModeBtn = document.getElementById("inv-select-mode-btn");
+    const sellAllBtn = document.getElementById("inv-sell-all-btn");
+    const selectBar = document.getElementById("inv-select-bar");
+    const selectedSummaryEl = document.getElementById("inv-selected-summary");
+    const sellSelectedBtn = document.getElementById("inv-sell-selected-btn");
+
+    if (ownedItems.length > 0) {
+      bulkBar.classList.remove("hidden");
+      selectModeBtn.textContent = state.invSelectMode ? "✕ Отменить выбор" : "☑ Выбрать";
+      selectModeBtn.classList.toggle("btn-primary", state.invSelectMode);
+      selectModeBtn.classList.toggle("btn-ghost", !state.invSelectMode);
+
+      if (state.invSellAllConfirming) {
+        sellAllBtn.textContent = `⚠️ Продать все ${ownedItems.length} шт. (${formatStars(
+          state.inventory.total_owned_value
+        )} ⭐)?`;
+      } else {
+        sellAllBtn.textContent = `💰 Продать всё (${ownedItems.length} • ${formatStars(
+          state.inventory.total_owned_value
+        )} ⭐)`;
+      }
+
+      if (state.invSelectMode || state.invSelectedIds.size > 0) {
+        selectBar.classList.remove("hidden");
+        const selectedItems = ownedItems.filter((i) => state.invSelectedIds.has(Number(i.id)));
+        const selSum = selectedItems.reduce((s, it) => s + Number(it.price_stars || 0), 0);
+        selectedSummaryEl.textContent = `Выбрано: ${selectedItems.length} шт. (${formatStars(selSum)} ⭐)`;
+        sellSelectedBtn.disabled = selectedItems.length === 0;
+        sellSelectedBtn.textContent =
+          selectedItems.length > 0
+            ? `💰 Продать выбранные (+${formatStars(selSum)} ⭐)`
+            : "💰 Продать выбранные";
+      } else {
+        selectBar.classList.add("hidden");
+      }
     } else {
-      grid.innerHTML = items
+      bulkBar.classList.add("hidden");
+      selectBar.classList.add("hidden");
+    }
+
+    const filteredItems = getFilteredInventoryItems();
+    const grid = document.getElementById("inventory-grid");
+    if (!allItems.length) {
+      grid.innerHTML = `<div class="card-block muted" style="grid-column:1/-1;">Инвентарь пуст. Откройте кейс!</div>`;
+    } else if (!filteredItems.length) {
+      grid.innerHTML = `<div class="card-block muted" style="grid-column:1/-1;">Нет подарков по выбранному фильтру.</div>`;
+    } else {
+      grid.innerHTML = filteredItems
         .map((item) => {
           const isOwned = item.status === "owned";
+          const isSelected = isOwned && state.invSelectedIds.has(Number(item.id));
+          const targetUser = getWithdrawalTargetForItem(item.id);
           const statusNote =
             item.status === "withdraw_pending"
-              ? `<div class="small muted" style="text-align:center;">⏳ На выводе</div>`
+              ? `<div class="inv-status-badge pending">⏳ На выводе${
+                  targetUser ? ` → ${escapeHtml(targetUser)}` : ""
+                }</div>`
               : item.status === "withdrawn"
-              ? `<div class="small muted" style="text-align:center;">✅ Выведен</div>`
+              ? `<div class="inv-status-badge withdrawn">✅ Выведен${
+                  targetUser ? ` → ${escapeHtml(targetUser)}` : ""
+                }</div>`
               : "";
           return `
-          <div class="inv-card rarity-${escapeHtml(item.rarity)}">
+          <div class="inv-card rarity-${escapeHtml(item.rarity)} ${
+            isOwned && state.invSelectMode ? "selectable" : ""
+          } ${isSelected ? "selected" : ""}" data-inv-id="${item.id}" data-owned="${isOwned ? "1" : "0"}">
+            ${
+              isOwned
+                ? `<button type="button" class="inv-check-btn ${isSelected ? "checked" : ""}" data-id="${
+                    item.id
+                  }" title="Выбрать">${isSelected ? "✓" : ""}</button>`
+                : ""
+            }
             <span class="rarity-pill ${escapeHtml(item.rarity)}">${escapeHtml(item.rarity)}</span>
             <div class="inv-emoji">${escapeHtml(item.emoji)}</div>
             <div class="inv-name">${escapeHtml(item.name)}</div>
@@ -858,11 +985,41 @@
         })
         .join("");
 
+      grid.querySelectorAll(".inv-check-btn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const iid = Number(btn.dataset.id);
+          state.invSelectMode = true;
+          if (state.invSelectedIds.has(iid)) state.invSelectedIds.delete(iid);
+          else state.invSelectedIds.add(iid);
+          haptic("light");
+          renderInventory();
+        });
+      });
+
+      grid.querySelectorAll(".inv-card[data-owned='1']").forEach((card) => {
+        card.addEventListener("click", (e) => {
+          if (!state.invSelectMode) return;
+          if (e.target.closest("button")) return;
+          const iid = Number(card.dataset.invId);
+          if (state.invSelectedIds.has(iid)) state.invSelectedIds.delete(iid);
+          else state.invSelectedIds.add(iid);
+          haptic("light");
+          renderInventory();
+        });
+      });
+
       grid.querySelectorAll(".inv-sell-btn").forEach((btn) => {
-        btn.addEventListener("click", () => sellInventoryItem(Number(btn.dataset.id), btn));
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          sellInventoryItem(Number(btn.dataset.id), btn);
+        });
       });
       grid.querySelectorAll(".inv-withdraw-btn").forEach((btn) => {
-        btn.addEventListener("click", () => openWithdrawModal(Number(btn.dataset.id)));
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openWithdrawModal(Number(btn.dataset.id));
+        });
       });
     }
 
@@ -1145,6 +1302,7 @@
     if (btnEl) btnEl.disabled = true;
     try {
       const res = await api(`/api/inventory/${invId}/sell`, { method: "POST" });
+      state.invSelectedIds.delete(Number(invId));
       setBalance(res.new_balance);
       toast(res.message, "success");
       haptic("success");
@@ -1152,6 +1310,32 @@
     } catch (err) {
       toast(err.message, "error");
       if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  async function sellBulkInventory({ sellAll = false, ids = [] }) {
+    const sellAllBtn = document.getElementById("inv-sell-all-btn");
+    const sellSelBtn = document.getElementById("inv-sell-selected-btn");
+    if (sellAllBtn) sellAllBtn.disabled = true;
+    if (sellSelBtn) sellSelBtn.disabled = true;
+    try {
+      const res = await api("/api/inventory/sell-bulk", {
+        method: "POST",
+        body: JSON.stringify({ sell_all: sellAll, inventory_ids: ids }),
+      });
+      setBalance(res.new_balance);
+      state.invSelectedIds.clear();
+      state.invSelectMode = false;
+      resetSellAllConfirm();
+      toast(res.message, "success");
+      haptic("success");
+      await Promise.all([loadInventory(), loadTransactions()]);
+    } catch (err) {
+      toast(err.message, "error");
+      haptic("error");
+    } finally {
+      if (sellAllBtn) sellAllBtn.disabled = false;
+      renderInventory();
     }
   }
 
@@ -1562,6 +1746,69 @@
   });
 
   document.getElementById("refresh-admin-btn").addEventListener("click", loadAdminWithdrawals);
+
+  // Inventory filters & bulk sell listeners
+  document.getElementById("inventory-status-filters").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    document.querySelectorAll("#inventory-status-filters .chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    state.invStatusFilter = chip.dataset.invStatus;
+    resetSellAllConfirm();
+    renderInventory();
+  });
+
+  document.getElementById("inv-rarity-filter").addEventListener("change", (e) => {
+    state.invRarityFilter = e.target.value;
+    renderInventory();
+  });
+
+  document.getElementById("inv-sort-select").addEventListener("change", (e) => {
+    state.invSort = e.target.value;
+    renderInventory();
+  });
+
+  document.getElementById("inv-select-mode-btn").addEventListener("click", () => {
+    state.invSelectMode = !state.invSelectMode;
+    if (!state.invSelectMode) {
+      state.invSelectedIds.clear();
+    }
+    resetSellAllConfirm();
+    renderInventory();
+  });
+
+  document.getElementById("inv-select-visible-btn").addEventListener("click", () => {
+    const visibleOwned = getFilteredInventoryItems().filter((i) => i.status === "owned");
+    visibleOwned.forEach((i) => state.invSelectedIds.add(Number(i.id)));
+    state.invSelectMode = true;
+    haptic("light");
+    renderInventory();
+  });
+
+  document.getElementById("inv-clear-select-btn").addEventListener("click", () => {
+    state.invSelectedIds.clear();
+    renderInventory();
+  });
+
+  document.getElementById("inv-sell-selected-btn").addEventListener("click", async () => {
+    const ids = Array.from(state.invSelectedIds);
+    if (!ids.length) return;
+    await sellBulkInventory({ sellAll: false, ids });
+  });
+
+  document.getElementById("inv-sell-all-btn").addEventListener("click", async () => {
+    if (!state.inventory.owned_count) return;
+    if (!state.invSellAllConfirming) {
+      state.invSellAllConfirming = true;
+      renderInventory();
+      state.invSellAllConfirmTimer = setTimeout(() => {
+        resetSellAllConfirm();
+        renderInventory();
+      }, 4500);
+      return;
+    }
+    await sellBulkInventory({ sellAll: true });
+  });
 
   async function submitAdminGive(tgId, amount) {
     try {

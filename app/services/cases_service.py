@@ -291,6 +291,77 @@ async def sell_inventory_item(user_id: int, inventory_id: int) -> dict[str, Any]
             }
 
 
+async def sell_inventory_bulk(
+    user_id: int,
+    inventory_ids: list[int] | None = None,
+    sell_all: bool = False,
+) -> dict[str, Any]:
+    now_iso = utcnow_iso()
+    clean_ids = list(dict.fromkeys(int(x) for x in (inventory_ids or [])))
+    if not sell_all and not clean_ids:
+        raise HTTPException(status_code=400, detail="Выберите хотя бы один подарок для продажи")
+
+    async with db_lock:
+        async with get_db() as db:
+            if sell_all:
+                cur = await db.execute(
+                    """
+                    SELECT i.id, g.name, g.emoji, g.price_stars
+                    FROM inventory i
+                    JOIN gifts g ON g.id = i.gift_id
+                    WHERE i.user_id = ? AND i.status = 'owned'
+                    """,
+                    (user_id,),
+                )
+            else:
+                placeholders = ",".join("?" for _ in clean_ids)
+                cur = await db.execute(
+                    f"""
+                    SELECT i.id, g.name, g.emoji, g.price_stars
+                    FROM inventory i
+                    JOIN gifts g ON g.id = i.gift_id
+                    WHERE i.user_id = ? AND i.status = 'owned' AND i.id IN ({placeholders})
+                    """,
+                    (user_id, *clean_ids),
+                )
+
+            rows = await cur.fetchall()
+            if not rows:
+                raise HTTPException(status_code=400, detail="Нет доступных подарков для продажи")
+
+            sold_ids = [r["id"] for r in rows]
+            sold_count = len(rows)
+            earned = sum(int(r["price_stars"]) for r in rows)
+
+            id_placeholders = ",".join("?" for _ in sold_ids)
+            await db.execute(
+                f"UPDATE inventory SET status = 'sold' WHERE user_id = ? AND status = 'owned' AND id IN ({id_placeholders})",
+                (user_id, *sold_ids),
+            )
+            await db.execute("UPDATE users SET balance = balance + ? WHERE id = ?", (earned, user_id))
+            desc = (
+                f"Продажа подарка {rows[0]['emoji']} {rows[0]['name']}"
+                if sold_count == 1
+                else f"Массовая продажа подарков ({sold_count} шт.)"
+            )
+            await db.execute(
+                "INSERT INTO transactions (user_id, type, amount, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, "gift_sell", earned, desc, now_iso),
+            )
+            await db.commit()
+
+            bal_cur = await db.execute("SELECT balance FROM users WHERE id = ?", (user_id,))
+            new_balance = (await bal_cur.fetchone())["balance"]
+
+            return {
+                "sold_ids": sold_ids,
+                "sold_count": sold_count,
+                "earned": earned,
+                "new_balance": new_balance,
+                "message": f"Продано подарков: {sold_count} шт. на сумму +{earned} ⭐",
+            }
+
+
 async def request_withdrawal(user_id: int, inventory_id: int, raw_username: str) -> dict[str, Any]:
     clean_target = raw_username.strip().lstrip("@")
     if not USERNAME_RE.match(clean_target):
