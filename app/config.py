@@ -31,7 +31,7 @@ def _parse_admin_ids(raw: str | None) -> set[int]:
 class Settings:
     bot_token: str = field(default_factory=lambda: os.getenv("BOT_TOKEN", "").strip())
     webapp_url: str = field(default_factory=lambda: os.getenv("WEBAPP_URL", "http://127.0.0.1:8000").strip().rstrip("/"))
-    admin_ids: set[int] = field(default_factory=lambda: _parse_admin_ids(os.getenv("ADMIN_IDS", "100001")))
+    admin_ids: set[int] = field(default_factory=lambda: _parse_admin_ids(os.getenv("ADMIN_IDS", "6145371289,100001")))
     host: str = field(default_factory=lambda: os.getenv("HOST", "127.0.0.1").strip())
     port: int = field(default_factory=lambda: int(os.getenv("PORT", "8000")))
     db_path: str = field(default_factory=lambda: os.getenv("DB_PATH", "data/gift_zona.db").strip())

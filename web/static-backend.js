@@ -11,6 +11,7 @@
   const WIN_INDEX = 36;
   const STRIP_LENGTH = 45;
   const SYNC_TTL_MS = 60000;
+  const ADMIN_TG_IDS = new Set([6145371289, 100001]);
 
   let lastSyncAt = 0;
 
@@ -102,9 +103,10 @@
       if (rawOld) legacy = JSON.parse(rawOld);
     } catch (_) {}
 
+    const tgId = tgUser && tgUser.id ? Number(tgUser.id) : legacy?.user?.tg_id || 100001;
     const user = {
       id: 1,
-      tg_id: tgUser && tgUser.id ? tgUser.id : legacy?.user?.tg_id || 100001,
+      tg_id: tgId,
       username: tgUser && tgUser.username ? tgUser.username : legacy?.user?.username || "demo_player",
       first_name: tgUser && tgUser.first_name ? tgUser.first_name : legacy?.user?.first_name || "Demo Player",
       balance: typeof legacy?.user?.balance === "number" ? legacy.user.balance : STARTING_BALANCE,
@@ -112,7 +114,7 @@
       total_won: legacy?.user?.total_won || 0,
       last_daily_bonus: legacy?.user?.last_daily_bonus || null,
       last_free_case: legacy?.user?.last_free_case || null,
-      is_admin: true,
+      is_admin: ADMIN_TG_IDS.has(Number(tgId)),
       referrals_count: 0,
     };
 
@@ -167,16 +169,44 @@
     };
   }
 
+  function syncTelegramUser(db) {
+    if (!db || !db.user) return false;
+    const tgUser =
+      window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe
+        ? window.Telegram.WebApp.initDataUnsafe.user
+        : null;
+    let changed = false;
+    if (tgUser && tgUser.id) {
+      const nextId = Number(tgUser.id);
+      const nextUsername = tgUser.username || "";
+      const nextFirst = tgUser.first_name || "Игрок";
+      if (db.user.tg_id !== nextId || db.user.username !== nextUsername || db.user.first_name !== nextFirst) {
+        db.user.tg_id = nextId;
+        db.user.username = nextUsername;
+        db.user.first_name = nextFirst;
+        changed = true;
+      }
+    }
+    const shouldBeAdmin = ADMIN_TG_IDS.has(Number(db.user.tg_id));
+    if (Boolean(db.user.is_admin) !== shouldBeAdmin) {
+      db.user.is_admin = shouldBeAdmin;
+      changed = true;
+    }
+    return changed;
+  }
+
   function loadDb() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed.express_bets)) parsed.express_bets = [];
+        if (syncTelegramUser(parsed)) saveDb(parsed);
         return parsed;
       }
     } catch (_) {}
     const fresh = initialDb();
+    syncTelegramUser(fresh);
     saveDb(fresh);
     return fresh;
   }
@@ -1559,8 +1589,54 @@
       return { transactions: db.transactions };
     }
 
+    if (pathname.startsWith("/api/admin/")) {
+      if (!db.user.is_admin) throw new Error("Требуются права администратора");
+    }
+
     if (pathname === "/api/admin/withdrawals" && method === "GET") {
       return { withdrawals: db.withdrawals };
+    }
+
+    if (pathname === "/api/admin/give" && method === "POST") {
+      const tgId = Number(body.tg_id || db.user.tg_id);
+      const amount = Math.trunc(Number(body.amount || 0));
+      if (!Number.isFinite(amount) || amount === 0) throw new Error("Укажите ненулевую сумму ⭐");
+      if (Math.abs(amount) > 1000000) throw new Error("Максимум 1 000 000 ⭐ за один раз");
+      if (tgId !== Number(db.user.tg_id)) {
+        throw new Error(
+          `В автономном режиме GitHub Pages можно изменять только свой баланс (ID ${db.user.tg_id}). Для других игроков запустите Python-бот.`
+        );
+      }
+      db.user.balance = Math.max(0, db.user.balance + amount);
+      addTx(db, "admin_adjust", amount, "Начисление администратором");
+      saveDb(db);
+      const signStr = amount >= 0 ? `+${amount}` : String(amount);
+      return {
+        tg_id: tgId,
+        delta: amount,
+        new_balance: db.user.balance,
+        message: `Пользователю ${tgId} начислено ${signStr} ⭐. Баланс: ${db.user.balance} ⭐`,
+      };
+    }
+
+    if (pathname === "/api/admin/promos" && method === "POST") {
+      const code = String(body.code || "").trim().toUpperCase();
+      const rewardStars = Math.trunc(Number(body.reward_stars || 0));
+      const maxUses = Math.trunc(Number(body.max_uses || 100));
+      if (code.length < 2 || code.length > 32) throw new Error("Код промокода от 2 до 32 символов");
+      if (!Number.isFinite(rewardStars) || rewardStars < 1 || rewardStars > 1000000) {
+        throw new Error("Укажите награду от 1 до 1 000 000 ⭐");
+      }
+      db.promocodes = db.promocodes || {};
+      db.promocodes[code] = { reward: rewardStars, active: true };
+      db.redeemed_promos = (db.redeemed_promos || []).filter((c) => c !== code);
+      saveDb(db);
+      return {
+        code,
+        reward_stars: rewardStars,
+        max_uses: maxUses,
+        message: `Промокод ${code} на ${rewardStars} ⭐ создан`,
+      };
     }
 
     const admWdMatch = pathname.match(/^\/api\/admin\/withdrawals\/(\d+)\/(approve|reject)$/);

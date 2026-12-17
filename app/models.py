@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class WithdrawRequest(BaseModel):
@@ -53,3 +53,21 @@ class SettleEventRequest(BaseModel):
 
 class AdminWithdrawActionRequest(BaseModel):
     note: Optional[str] = Field(default="", max_length=200)
+
+
+class AdminGiveRequest(BaseModel):
+    tg_id: int
+    amount: int = Field(..., ge=-1000000, le=1000000)
+
+    @field_validator("amount")
+    @classmethod
+    def _non_zero_amount(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("Сумма не должна быть равна 0")
+        return v
+
+
+class AdminCreatePromoRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=32)
+    reward_stars: int = Field(..., ge=1, le=1000000)
+    max_uses: int = Field(default=100, ge=1, le=100000)

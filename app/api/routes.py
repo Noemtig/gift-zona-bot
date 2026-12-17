@@ -9,6 +9,8 @@ from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models import (
+    AdminCreatePromoRequest,
+    AdminGiveRequest,
     AdminWithdrawActionRequest,
     PlaceBetRequest,
     PlaceExpressBetRequest,
@@ -312,3 +314,27 @@ async def api_admin_stats(admin: dict[str, Any] = Depends(_require_admin)) -> di
             "pending_withdrawals": w_pending,
             "drops_count": drops_cnt,
         }
+
+
+@router.post("/admin/give")
+async def api_admin_give(
+    payload: AdminGiveRequest,
+    admin: dict[str, Any] = Depends(_require_admin),
+) -> dict[str, Any]:
+    res = await user_service.admin_give_stars(payload.tg_id, payload.amount)
+    return {
+        **res,
+        "message": f"Пользователю {res['tg_id']} начислено {res['delta']:+d} ⭐. Баланс: {res['new_balance']} ⭐",
+    }
+
+
+@router.post("/admin/promos")
+async def api_admin_create_promo(
+    payload: AdminCreatePromoRequest,
+    admin: dict[str, Any] = Depends(_require_admin),
+) -> dict[str, Any]:
+    res = await user_service.admin_create_promocode(payload.code, payload.reward_stars, payload.max_uses)
+    return {
+        **res,
+        "message": f"Промокод {res['code']} на {res['reward_stars']} ⭐ создан (лимит: {res['max_uses']})",
+    }

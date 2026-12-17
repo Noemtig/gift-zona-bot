@@ -751,3 +751,59 @@ def test_extended_markets_and_settlement(client, monkeypatch):
     # Test Draw-no-bet (SPREAD home:0) refund on draw score 110:110 in NBA
     r_nba_dnb = client.post("/api/sports/bets", json={"event_id": nba_ev["id"], "market": "SPREAD", "selection": "home:-3.5", "stake": 50})
     assert r_nba_dnb.status_code == 200
+
+
+def test_admin_rights_and_endpoints(client, monkeypatch):
+    token = "987654:BOT_SECRET"
+    monkeypatch.setattr(settings, "bot_token", token)
+    monkeypatch.setattr(settings, "admin_ids", {6145371289, 100001})
+
+    admin_init = _build_init_data(token, {"id": 6145371289, "username": "owner", "first_name": "Owner"})
+    user_init = _build_init_data(token, {"id": 999999, "username": "guest", "first_name": "Guest"})
+
+    r_admin_me = client.get("/api/me", headers={"X-Telegram-Init-Data": admin_init})
+    assert r_admin_me.status_code == 200
+    assert r_admin_me.json()["tg_id"] == 6145371289
+    assert r_admin_me.json()["is_admin"] is True
+
+    r_user_me = client.get("/api/me", headers={"X-Telegram-Init-Data": user_init})
+    assert r_user_me.status_code == 200
+    assert r_user_me.json()["is_admin"] is False
+
+    # Regular user is denied on all admin endpoints
+    for method, url, payload in [
+        ("GET", "/api/admin/withdrawals", None),
+        ("POST", "/api/admin/give", {"tg_id": 999999, "amount": 500}),
+        ("POST", "/api/admin/promos", {"code": "HACK100", "reward_stars": 100, "max_uses": 5}),
+    ]:
+        if method == "GET":
+            res = client.get(url, headers={"X-Telegram-Init-Data": user_init})
+        else:
+            res = client.post(url, json=payload, headers={"X-Telegram-Init-Data": user_init})
+        assert res.status_code == 403
+
+    # Admin 6145371289 can give stars and create promocode
+    r_give = client.post(
+        "/api/admin/give",
+        json={"tg_id": 999999, "amount": 750},
+        headers={"X-Telegram-Init-Data": admin_init},
+    )
+    assert r_give.status_code == 200
+    assert r_give.json()["new_balance"] == 1750
+
+    r_promo = client.post(
+        "/api/admin/promos",
+        json={"code": "ADM777", "reward_stars": 400, "max_uses": 10},
+        headers={"X-Telegram-Init-Data": admin_init},
+    )
+    assert r_promo.status_code == 200
+    assert r_promo.json()["code"] == "ADM777"
+
+    # Regular user redeems newly created promo
+    r_redeem = client.post(
+        "/api/promo/redeem",
+        json={"code": "ADM777"},
+        headers={"X-Telegram-Init-Data": user_init},
+    )
+    assert r_redeem.status_code == 200
+    assert r_redeem.json()["new_balance"] == 2150

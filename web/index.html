@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Gift Zona — Кейсы и Ставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -166,10 +166,36 @@
 
         <div id="admin-section" class="card-block hidden">
           <div class="row-between">
-            <h3>🛡 Мини-админка: выводы</h3>
+            <h3>🛡 Админ-панель</h3>
             <button id="refresh-admin-btn" class="btn btn-sm btn-ghost" type="button">Обновить</button>
           </div>
-          <div id="admin-withdrawals-list" class="admin-list"></div>
+
+          <div class="admin-subblock">
+            <div class="admin-subhead">Выдать / списать ⭐</div>
+            <form id="admin-give-form" class="admin-form-grid">
+              <input id="admin-give-tgid" type="number" placeholder="Telegram ID" required />
+              <input id="admin-give-amount" type="number" placeholder="Сумма ⭐" value="1000" required />
+              <button class="btn btn-sm btn-primary" type="submit">Выдать ⭐</button>
+            </form>
+            <div class="admin-quick-row">
+              <button type="button" class="promo-tag" data-admin-quick="1000">+1 000 ⭐ себе</button>
+              <button type="button" class="promo-tag" data-admin-quick="10000">+10 000 ⭐ себе</button>
+            </div>
+          </div>
+
+          <div class="admin-subblock">
+            <div class="admin-subhead">Создать промокод</div>
+            <form id="admin-promo-form" class="admin-form-grid">
+              <input id="admin-promo-code" type="text" placeholder="Код (напр. VIP500)" required />
+              <input id="admin-promo-reward" type="number" min="1" placeholder="Награда ⭐" value="500" required />
+              <button class="btn btn-sm btn-secondary" type="submit">Создать промо</button>
+            </form>
+          </div>
+
+          <div class="admin-subblock">
+            <div class="admin-subhead">Заявки на вывод</div>
+            <div id="admin-withdrawals-list" class="admin-list"></div>
+          </div>
         </div>
 
         <div class="card-block">
@@ -351,7 +377,7 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="./static-backend.js?v=4"></script>
-  <script src="./app.js?v=4"></script>
+  <script src="./static-backend.js?v=5"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>

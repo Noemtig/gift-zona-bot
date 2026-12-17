@@ -891,7 +891,10 @@
 
   function renderProfile() {
     if (!state.me) return;
-    document.getElementById("profile-name").textContent = state.me.first_name || "Игрок";
+    const safeName = escapeHtml(state.me.first_name || "Игрок");
+    document.getElementById("profile-name").innerHTML = state.me.is_admin
+      ? `${safeName} <span class="admin-badge">🛡 ADMIN</span>`
+      : safeName;
     document.getElementById("profile-sub").textContent = state.me.username
       ? `@${state.me.username} • ID ${state.me.tg_id}`
       : `ID ${state.me.tg_id}`;
@@ -916,6 +919,10 @@
     const adminSec = document.getElementById("admin-section");
     if (state.me.is_admin) {
       adminSec.classList.remove("hidden");
+      const giveTgInput = document.getElementById("admin-give-tgid");
+      if (giveTgInput && !giveTgInput.value) {
+        giveTgInput.value = String(state.me.tg_id);
+      }
     } else {
       adminSec.classList.add("hidden");
     }
@@ -1555,6 +1562,57 @@
   });
 
   document.getElementById("refresh-admin-btn").addEventListener("click", loadAdminWithdrawals);
+
+  async function submitAdminGive(tgId, amount) {
+    try {
+      const res = await api("/api/admin/give", {
+        method: "POST",
+        body: JSON.stringify({ tg_id: tgId, amount }),
+      });
+      if (state.me && Number(res.tg_id) === Number(state.me.tg_id)) {
+        setBalance(res.new_balance);
+      }
+      toast(res.message, "success");
+      haptic("success");
+      await Promise.all([loadMe(), loadTransactions()]);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  document.getElementById("admin-give-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tgId = Number(document.getElementById("admin-give-tgid").value || state.me?.tg_id || 0);
+    const amount = Math.trunc(Number(document.getElementById("admin-give-amount").value || 0));
+    await submitAdminGive(tgId, amount);
+  });
+
+  document.querySelectorAll("[data-admin-quick]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!state.me) return;
+      const amount = Number(btn.dataset.adminQuick);
+      await submitAdminGive(state.me.tg_id, amount);
+    });
+  });
+
+  document.getElementById("admin-promo-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const codeInput = document.getElementById("admin-promo-code");
+    const rewardInput = document.getElementById("admin-promo-reward");
+    const code = codeInput.value.trim().toUpperCase();
+    const rewardStars = Math.trunc(Number(rewardInput.value || 0));
+    try {
+      const res = await api("/api/admin/promos", {
+        method: "POST",
+        body: JSON.stringify({ code, reward_stars: rewardStars, max_uses: 100 }),
+      });
+      codeInput.value = "";
+      toast(res.message, "success");
+      haptic("success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
 
   // --- Bootstrap ---
   async function init() {
