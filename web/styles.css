@@ -437,10 +437,40 @@ html, body {
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 12px;
+  user-select: none;
+  cursor: grab;
+}
+
+.chips-scroll.dragging {
+  cursor: grabbing;
 }
 
 .chips-scroll::-webkit-scrollbar {
   display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chips-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(56, 189, 248, 0.45) transparent;
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+  }
+
+  .chips-scroll::-webkit-scrollbar {
+    display: block;
+    height: 5px;
+  }
+
+  .chips-scroll::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 999px;
+  }
+
+  .chips-scroll::-webkit-scrollbar-thumb {
+    background: rgba(56, 189, 248, 0.4);
+    border-radius: 999px;
+  }
 }
 
 .chip {

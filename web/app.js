@@ -1861,8 +1861,66 @@
     }
   });
 
+  function enableHorizontalMouseScroll(selector) {
+    document.querySelectorAll(selector).forEach((el) => {
+      let isDown = false;
+      let startX = 0;
+      let startScrollLeft = 0;
+      let hasDragged = false;
+
+      el.addEventListener(
+        "wheel",
+        (e) => {
+          if (el.scrollWidth <= el.clientWidth) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+            e.preventDefault();
+            el.scrollLeft += e.deltaY;
+          }
+        },
+        { passive: false }
+      );
+
+      el.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        isDown = true;
+        hasDragged = false;
+        startX = e.clientX;
+        startScrollLeft = el.scrollLeft;
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (!isDown) return;
+        const dx = e.clientX - startX;
+        if (Math.abs(dx) > 5) {
+          hasDragged = true;
+          el.classList.add("dragging");
+          el.scrollLeft = startScrollLeft - dx;
+        }
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (!isDown) return;
+        isDown = false;
+        el.classList.remove("dragging");
+      });
+
+      el.addEventListener(
+        "click",
+        (e) => {
+          if (hasDragged) {
+            e.preventDefault();
+            e.stopPropagation();
+            hasDragged = false;
+          }
+        },
+        true
+      );
+    });
+  }
+
   // --- Bootstrap ---
   async function init() {
+    enableHorizontalMouseScroll(".chips-scroll");
     try {
       await loadMe();
       await Promise.all([loadDrops(), loadCases(), loadEvents(), loadInventory()]);
