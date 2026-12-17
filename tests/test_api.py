@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from app.auth import InitDataError, verify_telegram_init_data
 from app.config import settings
+from app.services import sports_service
+from app.services.espn_provider import american_to_decimal, parse_espn_scoreboard
 from main import create_app
 
 
@@ -145,13 +147,184 @@ def test_cases_open_sell_and_withdraw_flow(client):
     assert any(i["id"] == free_inv_id and i["status"] == "withdrawn" for i in inv_after_app)
 
 
-def test_sports_filtering_betting_and_settlement(client):
-    for sport in ("hockey", "football", "esports", "basketball"):
-        evs = client.get(f"/api/sports/events?sport={sport}").json()["events"]
-        assert len(evs) >= 2
-        assert all(e["sport"] == sport for e in evs)
+def test_espn_odds_and_parser():
+    assert american_to_decimal("-130") == 1.77
+    assert american_to_decimal("+110") == 2.10
+    assert american_to_decimal("285") == 3.85
+    assert american_to_decimal("EVEN") == 2.00
+    assert american_to_decimal("OFF") is None
 
-    hockey_ev = client.get("/api/sports/events?sport=hockey").json()["events"][0]
+    nhl_payload = {
+        "events": [
+            {
+                "id": "401892946",
+                "date": "2026-12-18T00:00Z",
+                "competitions": [
+                    {
+                        "status": {"type": {"state": "pre", "shortDetail": "12/17 - 7:00 PM EST"}},
+                        "competitors": [
+                            {
+                                "homeAway": "home",
+                                "score": "0",
+                                "records": [{"summary": "18-10-2"}],
+                                "team": {"shortDisplayName": "Bruins", "logo": "https://cdn.example/bos.png", "color": "FFB81C"},
+                            },
+                            {
+                                "homeAway": "away",
+                                "score": "0",
+                                "records": [{"summary": "14-12-3"}],
+                                "team": {"shortDisplayName": "Blues", "logo": "https://cdn.example/stl.png", "color": "002F87"},
+                            },
+                        ],
+                        "odds": [
+                            {
+                                "provider": {"displayName": "DraftKings"},
+                                "overUnder": 6.5,
+                                "moneyline": {
+                                    "home": {"close": {"odds": "-130"}},
+                                    "away": {"close": {"odds": "+110"}},
+                                },
+                                "total": {
+                                    "over": {"close": {"line": "o6.5", "odds": "-105"}},
+                                    "under": {"close": {"line": "u6.5", "odds": "-115"}},
+                                },
+                                "pointSpread": {
+                                    "home": {"close": {"line": "-1.5", "odds": "+185"}},
+                                    "away": {"close": {"line": "+1.5", "odds": "-225"}},
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    parsed_nhl = parse_espn_scoreboard(nhl_payload, sport="hockey", league_title="NHL")
+    assert len(parsed_nhl) == 1
+    ev = parsed_nhl[0]
+    assert ev["external_id"] == "espn:hockey:401892946"
+    assert ev["team_home"] == "Bruins"
+    assert ev["team_away"] == "Blues"
+    assert ev["odds_home"] == 1.77
+    assert ev["odds_away"] == 2.10
+    assert ev["odds_draw"] is None
+    assert ev["total_line"] == 6.5
+    assert ev["spread_home"] == -1.5
+    assert ev["odds_spread_home"] == 2.85
+    assert ev["home_logo"] == "https://cdn.example/bos.png"
+
+    soccer_payload = {
+        "events": [
+            {
+                "id": "401879203",
+                "date": "2026-12-19T12:30Z",
+                "competitions": [
+                    {
+                        "status": {"type": {"state": "pre", "shortDetail": "Scheduled"}},
+                        "competitors": [
+                            {"homeAway": "away", "score": "0", "team": {"shortDisplayName": "Newcastle"}},
+                            {"homeAway": "home", "score": "0", "team": {"shortDisplayName": "Brentford"}},
+                        ],
+                        "odds": [
+                            {
+                                "overUnder": 2.5,
+                                "moneyline": {
+                                    "home": {"close": {"odds": "-105"}},
+                                    "draw": {"close": {"odds": "+285"}},
+                                    "away": {"close": {"odds": "+260"}},
+                                },
+                                "total": {
+                                    "over": {"close": {"line": "o2.5", "odds": "-165"}},
+                                    "under": {"close": {"line": "u2.5", "odds": "+130"}},
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    parsed_soc = parse_espn_scoreboard(soccer_payload, sport="football", league_title="АПЛ")
+    assert len(parsed_soc) == 1
+    assert parsed_soc[0]["team_home"] == "Brentford"
+    assert parsed_soc[0]["team_away"] == "Newcastle"
+    assert parsed_soc[0]["odds_draw"] == 3.85
+
+
+def test_sports_filtering_betting_and_settlement(client, monkeypatch):
+    sports_service.reset_sync_cache()
+
+    fake_feed = [
+        {
+            "external_id": "espn:hockey:1001",
+            "sport": "hockey",
+            "league": "NHL",
+            "team_home": "Bruins",
+            "team_away": "Blues",
+            "home_logo": "https://cdn.example/bos.png",
+            "away_logo": "https://cdn.example/stl.png",
+            "home_color": "FFB81C",
+            "away_color": "002F87",
+            "home_record": "18-10-2",
+            "away_record": "14-12-3",
+            "start_time": "2026-12-18T00:00Z",
+            "status": "upcoming",
+            "score_home": 0,
+            "score_away": 0,
+            "match_clock": "Today",
+            "odds_home": 1.80,
+            "odds_draw": None,
+            "odds_away": 2.10,
+            "total_line": 5.5,
+            "odds_over": 1.95,
+            "odds_under": 1.85,
+            "spread_home": -1.5,
+            "odds_spread_home": 2.85,
+            "spread_away": 1.5,
+            "odds_spread_away": 1.44,
+            "odds_provider": "DraftKings",
+        },
+        {
+            "external_id": "espn:basketball:2002",
+            "sport": "basketball",
+            "league": "NBA",
+            "team_home": "Celtics",
+            "team_away": "Lakers",
+            "home_logo": "",
+            "away_logo": "",
+            "start_time": "2026-12-18T01:00Z",
+            "status": "live",
+            "score_home": 62,
+            "score_away": 58,
+            "match_clock": "3Q 5:10",
+            "odds_home": 1.55,
+            "odds_draw": None,
+            "odds_away": 2.50,
+            "total_line": 220.5,
+            "odds_over": 1.90,
+            "odds_under": 1.90,
+            "spread_home": -4.5,
+            "odds_spread_home": 1.91,
+            "spread_away": 4.5,
+            "odds_spread_away": 1.91,
+            "odds_provider": "DraftKings",
+        },
+    ]
+
+    async def mock_fetch():
+        return [dict(item) for item in fake_feed]
+
+    monkeypatch.setattr(sports_service, "fetch_all_real_events", mock_fetch)
+
+    r_refresh = client.post("/api/sports/refresh")
+    assert r_refresh.status_code == 200
+    assert r_refresh.json()["inserted"] == 2
+
+    hockey_evs = client.get("/api/sports/events?sport=hockey").json()["events"]
+    assert len(hockey_evs) == 1
+    hockey_ev = hockey_evs[0]
+    assert hockey_ev["home_logo"] == "https://cdn.example/bos.png"
+
     basket_ev = client.get("/api/sports/events?sport=basketball").json()["events"][0]
 
     # Basketball has no draw
@@ -161,7 +334,7 @@ def test_sports_filtering_betting_and_settlement(client):
     )
     assert r_bad_draw.status_code == 400
 
-    # Place winning and losing bets on hockey match
+    # Place 1X2, TOTAL, and SPREAD bets on hockey match
     r_win_bet = client.post(
         "/api/sports/bets",
         json={"event_id": hockey_ev["id"], "market": "1X2", "selection": "home", "stake": 100},
@@ -176,16 +349,23 @@ def test_sports_filtering_betting_and_settlement(client):
     assert r_total_bet.status_code == 200
     expected_total_win = round(100 * hockey_ev["odds_over"])
 
-    # Settle match 4:2 (home wins, total 6 > 4.5/5.5)
-    r_settle = client.post(
-        f"/api/admin/events/{hockey_ev['id']}/settle",
-        json={"score_home": 4, "score_away": 2},
+    r_spread_bet = client.post(
+        "/api/sports/bets",
+        json={"event_id": hockey_ev["id"], "market": "SPREAD", "selection": "spread_home", "stake": 100},
     )
-    assert r_settle.status_code == 200
-    assert r_settle.json()["settled_bets_count"] == 2
+    assert r_spread_bet.status_code == 200
+    expected_spread_win = round(100 * hockey_ev["odds_spread_home"])
+
+    # Auto-settle via real feed update -> hockey match finishes 4:2 (Bruins win by 2 > 1.5, total 6 > 5.5)
+    fake_feed[0]["status"] = "finished"
+    fake_feed[0]["score_home"] = 4
+    fake_feed[0]["score_away"] = 2
+    r_refresh2 = client.post("/api/sports/refresh")
+    assert r_refresh2.status_code == 200
+    assert r_refresh2.json()["settled_bets_count"] == 3
 
     me = client.get("/api/me").json()
-    assert me["balance"] == 1000 - 200 + expected_win + expected_total_win
+    assert me["balance"] == 1000 - 300 + expected_win + expected_total_win + expected_spread_win
 
     # Cannot bet on finished match
     r_closed = client.post(

@@ -53,26 +53,38 @@
 
       <!-- Tab 2: Sports -->
       <section id="tab-sports" class="tab-panel">
-        <div class="section-head row-between">
+        <div class="sports-header">
           <div>
-            <h1>Линия ставок</h1>
-            <p class="muted">Хоккей, футбол, киберспорт и баскетбол</p>
+            <div class="sports-title-row">
+              <h1>Спорт • Линия</h1>
+              <span class="real-odds-badge"><span class="live-dot-sm"></span>DraftKings • ESPN</span>
+            </div>
+            <p class="muted small">Настоящие матчи, реальные коэффициенты и авторасчёт</p>
           </div>
-          <button id="seed-sports-btn" class="btn btn-sm btn-ghost hidden" type="button">🔄 +Матчи</button>
+          <button id="refresh-sports-btn" class="refresh-circle-btn" type="button" title="Обновить линию" aria-label="Обновить линию">↻</button>
+        </div>
+
+        <div class="sports-search-wrap">
+          <span class="search-icon">🔍</span>
+          <input id="sports-search-input" type="text" placeholder="Поиск команды или лиги..." autocomplete="off" />
         </div>
 
         <div id="sports-filters" class="chips-scroll">
-          <button class="chip active" data-filter="all">Все</button>
-          <button class="chip" data-filter="live">🔴 LIVE</button>
-          <button class="chip" data-filter="hockey">🏒 Хоккей</button>
-          <button class="chip" data-filter="football">⚽ Футбол</button>
-          <button class="chip" data-filter="esports">🎮 Киберспорт</button>
-          <button class="chip" data-filter="basketball">🏀 Баскетбол</button>
-          <button class="chip" data-filter="my_bets">📋 Мои ставки</button>
+          <button class="chip active" data-filter="all">Все <span class="chip-cnt" data-cnt="all"></span></button>
+          <button class="chip" data-filter="live">🔴 LIVE <span class="chip-cnt" data-cnt="live"></span></button>
+          <button class="chip" data-filter="hockey">🏒 Хоккей <span class="chip-cnt" data-cnt="hockey"></span></button>
+          <button class="chip" data-filter="football">⚽ Футбол <span class="chip-cnt" data-cnt="football"></span></button>
+          <button class="chip" data-filter="basketball">🏀 Баскетбол <span class="chip-cnt" data-cnt="basketball"></span></button>
+          <button class="chip" data-filter="nfl">🏈 NFL <span class="chip-cnt" data-cnt="nfl"></span></button>
+          <button class="chip" data-filter="finished">🏁 Итоги <span class="chip-cnt" data-cnt="finished"></span></button>
+          <button class="chip" data-filter="my_bets">🎟 Мои ставки <span class="chip-cnt" data-cnt="my_bets"></span></button>
         </div>
 
         <div id="events-list" class="events-list"></div>
-        <div id="my-bets-list" class="bets-list hidden"></div>
+        <div id="my-bets-section" class="hidden">
+          <div id="bets-summary" class="bets-summary-grid"></div>
+          <div id="my-bets-list" class="bets-list"></div>
+        </div>
       </section>
 
       <!-- Tab 3: Inventory -->
@@ -254,7 +266,11 @@
   <!-- Bet Slip Bottom Sheet -->
   <div id="bet-slip" class="bet-slip hidden">
     <div class="bet-slip-head">
-      <div>
+      <div class="slip-head-info">
+        <div class="slip-top-meta">
+          <span id="slip-market-badge" class="slip-market-badge">1Х2</span>
+          <span id="slip-league" class="slip-league">Лига</span>
+        </div>
         <div id="slip-match" class="slip-match">Матч</div>
         <div id="slip-selection" class="slip-selection">Исход @ 2.00</div>
       </div>
@@ -267,13 +283,20 @@
         <button type="button" class="stake-chip" data-stake="100">100</button>
         <button type="button" class="stake-chip" data-stake="250">250</button>
         <button type="button" class="stake-chip" data-stake="500">500</button>
+        <button type="button" class="stake-chip" data-stake="1000">1K</button>
         <button type="button" class="stake-chip" data-stake="max">MAX</button>
       </div>
     </div>
     <div class="slip-footer">
-      <div class="slip-payout">
-        <span class="muted small">Возможный выигрыш</span>
-        <strong id="slip-potential">200 ⭐</strong>
+      <div class="slip-payouts">
+        <div class="slip-payout">
+          <span class="muted small">Чистая прибыль</span>
+          <span id="slip-profit" class="slip-profit-val">+100 ⭐</span>
+        </div>
+        <div class="slip-payout">
+          <span class="muted small">К выплате</span>
+          <strong id="slip-potential">200 ⭐</strong>
+        </div>
       </div>
       <button id="place-bet-btn" class="btn btn-primary" type="button">Поставить</button>
     </div>

@@ -98,23 +98,24 @@ async def cmd_sports(message: Message) -> None:
     if not message.from_user:
         return
     await _ensure_tg_user(message.from_user)
+    await sports_service.ensure_fresh_events()
     events = await sports_service.list_events()
     active = [e for e in events if e["status"] in ("live", "upcoming")][:8]
     if not active:
         await message.answer("Сейчас нет активных матчей. Откройте Mini App или обновите линию.", parse_mode="HTML")
         return
 
-    lines = ["🏆 <b>Актуальная линия ставок</b>\n"]
+    lines = ["🏆 <b>Реальная линия ставок</b>\n"]
     for ev in active:
         tag = "🔴 LIVE" if ev["status"] == "live" else "🕒 Скоро"
         score = f" <b>{ev['score_home']}:{ev['score_away']}</b>" if ev["status"] == "live" else ""
         draw_txt = f" | Х: {ev['odds_draw']:.2f}" if ev["odds_draw"] else ""
         lines.append(
-            f"{ev['sport_label']} • {tag} ({ev['match_clock']})\n"
-            f"{ev['home_emoji']} {ev['team_home']} — {ev['team_away']} {ev['away_emoji']}{score}\n"
+            f"{ev['sport_label']} ({ev['league']}) • {tag} {ev['match_clock']}\n"
+            f"<b>{ev['team_home']} — {ev['team_away']}</b>{score}\n"
             f"П1: {ev['odds_home']:.2f}{draw_txt} | П2: {ev['odds_away']:.2f}\n"
         )
-    lines.append("Ставки оформляются в Mini App (или локальном WebApp).")
+    lines.append("Ставки оформляются в Mini App.")
     await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=main_menu_keyboard())
 
 
@@ -302,15 +303,17 @@ async def cb_sell_gift(call: CallbackQuery) -> None:
 @router.callback_query(F.data == "menu:sports")
 async def cb_sports(call: CallbackQuery) -> None:
     await _ensure_tg_user(call.from_user)
+    await sports_service.ensure_fresh_events()
     events = await sports_service.list_events()
     active = [e for e in events if e["status"] in ("live", "upcoming")][:6]
-    lines = ["🏆 <b>Линия ставок (топ-6 событий)</b>\n"]
+    lines = ["🏆 <b>Реальная линия ставок (топ-6 событий)</b>\n"]
     for ev in active:
         tag = "🔴 LIVE" if ev["status"] == "live" else "🕒"
         score = f" <b>{ev['score_home']}:{ev['score_away']}</b>" if ev["status"] == "live" else ""
+        draw_txt = f" | Х: {ev['odds_draw']:.2f}" if ev["odds_draw"] else ""
         lines.append(
-            f"{ev['sport_label']} {tag} • {ev['team_home']} — {ev['team_away']}{score}\n"
-            f"П1: {ev['odds_home']:.2f} | П2: {ev['odds_away']:.2f}\n"
+            f"{ev['sport_label']} ({ev['league']}) {tag} • <b>{ev['team_home']} — {ev['team_away']}</b>{score}\n"
+            f"П1: {ev['odds_home']:.2f}{draw_txt} | П2: {ev['odds_away']:.2f}\n"
         )
     await call.message.edit_text(
         "\n".join(lines),

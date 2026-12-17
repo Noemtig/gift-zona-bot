@@ -99,12 +99,19 @@ CREATE TABLE IF NOT EXISTS live_drops (
 
 CREATE TABLE IF NOT EXISTS sports_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    external_id TEXT DEFAULT NULL,
     sport TEXT NOT NULL,
     league TEXT NOT NULL,
     team_home TEXT NOT NULL,
     team_away TEXT NOT NULL,
-    home_emoji TEXT NOT NULL DEFAULT '🏟️',
-    away_emoji TEXT NOT NULL DEFAULT '⚡',
+    home_emoji TEXT NOT NULL DEFAULT '',
+    away_emoji TEXT NOT NULL DEFAULT '',
+    home_logo TEXT DEFAULT '',
+    away_logo TEXT DEFAULT '',
+    home_color TEXT DEFAULT '',
+    away_color TEXT DEFAULT '',
+    home_record TEXT DEFAULT '',
+    away_record TEXT DEFAULT '',
     start_time TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'upcoming',
     score_home INTEGER NOT NULL DEFAULT 0,
@@ -116,6 +123,11 @@ CREATE TABLE IF NOT EXISTS sports_events (
     odds_over REAL DEFAULT NULL,
     odds_under REAL DEFAULT NULL,
     total_line REAL DEFAULT NULL,
+    spread_home REAL DEFAULT NULL,
+    odds_spread_home REAL DEFAULT NULL,
+    spread_away REAL DEFAULT NULL,
+    odds_spread_away REAL DEFAULT NULL,
+    odds_provider TEXT DEFAULT '',
     result_summary TEXT DEFAULT '',
     created_at TEXT NOT NULL
 );
@@ -196,9 +208,41 @@ async def get_db() -> AsyncIterator[aiosqlite.Connection]:
         await conn.close()
 
 
+async def migrate_db(db: aiosqlite.Connection) -> None:
+    cur = await db.execute("PRAGMA table_info(sports_events)")
+    existing_cols = {r["name"] for r in await cur.fetchall()}
+
+    expected_cols = [
+        ("external_id", "TEXT DEFAULT NULL"),
+        ("home_logo", "TEXT DEFAULT ''"),
+        ("away_logo", "TEXT DEFAULT ''"),
+        ("home_color", "TEXT DEFAULT ''"),
+        ("away_color", "TEXT DEFAULT ''"),
+        ("home_record", "TEXT DEFAULT ''"),
+        ("away_record", "TEXT DEFAULT ''"),
+        ("spread_home", "REAL DEFAULT NULL"),
+        ("odds_spread_home", "REAL DEFAULT NULL"),
+        ("spread_away", "REAL DEFAULT NULL"),
+        ("odds_spread_away", "REAL DEFAULT NULL"),
+        ("odds_provider", "TEXT DEFAULT ''"),
+    ]
+    for col_name, col_def in expected_cols:
+        if col_name not in existing_cols:
+            await db.execute(f"ALTER TABLE sports_events ADD COLUMN {col_name} {col_def}")
+
+    await db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_external_id ON sports_events(external_id) WHERE external_id IS NOT NULL"
+    )
+    # Remove old fake seeded matches that have no user bets
+    await db.execute(
+        "DELETE FROM sports_events WHERE external_id IS NULL AND id NOT IN (SELECT DISTINCT event_id FROM bets)"
+    )
+
+
 async def init_db() -> None:
     async with get_db() as db:
         await db.executescript(SCHEMA_SQL)
+        await migrate_db(db)
         await db.commit()
 
 
@@ -348,38 +392,7 @@ async def seed_data() -> None:
                     rows_to_insert,
                 )
 
-            # 4. Sports events (12 events: hockey, football, esports, basketball)
-            cur = await db.execute("SELECT COUNT(*) AS cnt FROM sports_events")
-            row = await cur.fetchone()
-            if row["cnt"] == 0:
-                events_data = [
-                    # Hockey (4)
-                    ("hockey", "КХЛ • Плей-офф", "СКА", "ЦСКА", "🔵", "🔴", (now - timedelta(minutes=34)).isoformat(), "live", 2, 1, "2-й период • 34'", 1.85, 4.10, 3.25, 1.92, 1.88, 4.5),
-                    ("hockey", "КХЛ • Восток", "Металлург Мг", "Авангард", "🦊", "🦅", (now - timedelta(minutes=18)).isoformat(), "live", 1, 1, "1-й период • 18'", 2.15, 3.90, 2.75, 1.95, 1.85, 4.5),
-                    ("hockey", "NHL", "Эдмонтон Ойлерз", "Флорида Пантерз", "🛢️", "🐆", (now + timedelta(hours=2)).isoformat(), "upcoming", 0, 0, "Сегодня", 2.05, 4.00, 2.95, 1.85, 1.95, 5.5),
-                    ("hockey", "NHL", "Вашингтон Кэпиталз", "Тампа-Бэй Лайтнинг", "🦅", "⚡", (now + timedelta(hours=5)).isoformat(), "upcoming", 0, 0, "Сегодня", 2.35, 3.95, 2.45, 1.90, 1.90, 5.5),
-                    # Football (4)
-                    ("football", "РПЛ • Дерби", "Зенит", "Спартак Москва", "🩵", "🟥", (now - timedelta(minutes=58)).isoformat(), "live", 2, 1, "58'", 1.72, 3.65, 4.50, 1.80, 2.00, 2.5),
-                    ("football", "Ла Лига • Эль-Класико", "Реал Мадрид", "Барселона", "👑", "🔵", (now - timedelta(minutes=27)).isoformat(), "live", 1, 1, "27'", 2.10, 3.55, 3.15, 1.72, 2.10, 2.5),
-                    ("football", "АПЛ", "Арсенал", "Ливерпуль", "🔴", "🦅", (now + timedelta(hours=3)).isoformat(), "upcoming", 0, 0, "Сегодня", 2.25, 3.40, 2.95, 1.78, 2.02, 2.5),
-                    ("football", "Лига Чемпионов", "Бавария", "ПСЖ", "🛡️", "🗼", (now + timedelta(hours=6)).isoformat(), "upcoming", 0, 0, "Вечер", 1.95, 3.70, 3.50, 1.68, 2.18, 2.5),
-                    # Esports (2)
-                    ("esports", "CS2 • Major", "Team Spirit", "NAVI", "🐉", "💛", (now - timedelta(minutes=40)).isoformat(), "live", 1, 0, "Карта 2 • BO3", 1.62, None, 2.25, 2.05, 1.75, 2.5),
-                    ("esports", "Dota 2 • DreamLeague", "BetBoom Team", "Team Liquid", "💣", "🐴", (now + timedelta(hours=4)).isoformat(), "upcoming", 0, 0, "BO3", 1.95, None, 1.82, 1.95, 1.85, 2.5),
-                    # Basketball (2)
-                    ("basketball", "Единая Лига ВТБ", "ЦСКА", "УНИКС", "🏀", "💚", (now - timedelta(minutes=25)).isoformat(), "live", 48, 44, "3-я четв.", 1.68, None, 2.15, 1.88, 1.92, 162.5),
-                    ("basketball", "NBA", "Лос-Анджелес Лейкерс", "Бостон Селтикс", "💜", "☘️", (now + timedelta(hours=7)).isoformat(), "upcoming", 0, 0, "Ночь", 2.30, None, 1.62, 1.90, 1.90, 224.5),
-                ]
-                await db.executemany(
-                    """
-                    INSERT INTO sports_events (
-                        sport, league, team_home, team_away, home_emoji, away_emoji,
-                        start_time, status, score_home, score_away, match_clock,
-                        odds_home, odds_draw, odds_away, odds_over, odds_under, total_line, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [(*ev, now_iso) for ev in events_data],
-                )
+            # 4. Sports events are populated from real ESPN feeds via sports_service.sync_real_events()
 
             # 5. Promocodes
             cur = await db.execute("SELECT COUNT(*) AS cnt FROM promocodes")

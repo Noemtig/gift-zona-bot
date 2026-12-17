@@ -15,13 +15,14 @@
     me: null,
     cases: [],
     drops: [],
-    events: [],
+    allEvents: [],
     myBets: [],
     inventory: { items: [], withdrawals: [], owned_count: 0, total_owned_value: 0 },
     transactions: [],
     adminWithdrawals: [],
     activeTab: "cases",
     sportsFilter: "all",
+    sportsSearch: "",
     soundEnabled: true,
     isSpinning: false,
     currentCase: null,
@@ -178,11 +179,6 @@
       faucetBtn.classList.add("hidden");
     }
 
-    const seedBtn = document.getElementById("seed-sports-btn");
-    if (state.me.demo_mode || state.me.is_admin) {
-      seedBtn.classList.remove("hidden");
-    }
-
     renderProfile();
   }
 
@@ -199,26 +195,24 @@
   }
 
   async function loadEvents() {
+    const [evRes, betsRes] = await Promise.all([api("/api/sports/events"), api("/api/sports/bets")]);
+    state.allEvents = evRes.events || [];
+    state.myBets = betsRes.bets || [];
+    updateSportsChipCounts();
     if (state.sportsFilter === "my_bets") {
-      await loadMyBets();
-      return;
+      renderMyBets();
+    } else {
+      renderEvents();
     }
-    const params = new URLSearchParams();
-    if (state.sportsFilter === "live") {
-      params.set("status", "live");
-    } else if (state.sportsFilter !== "all") {
-      params.set("sport", state.sportsFilter);
-    }
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const res = await api(`/api/sports/events${qs}`);
-    state.events = res.events || [];
-    renderEvents();
   }
 
   async function loadMyBets() {
     const res = await api("/api/sports/bets");
     state.myBets = res.bets || [];
-    renderMyBets();
+    updateSportsChipCounts();
+    if (state.sportsFilter === "my_bets") {
+      renderMyBets();
+    }
   }
 
   async function loadInventory() {
@@ -291,125 +285,274 @@
     });
   }
 
+  function formatMatchDateTime(isoStr) {
+    if (!isoStr) return "";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    const sameDay = (a, b) =>
+      a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() &&
+      a.getDate() === b.getDate();
+    const tom = new Date(now.getTime() + 86400000);
+    const timePart = d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    if (sameDay(d, now)) return `Сегодня, ${timePart}`;
+    if (sameDay(d, tom)) return `Завтра, ${timePart}`;
+    return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) + `, ${timePart}`;
+  }
+
+  function renderTeamEmblem(logoUrl, teamName, colorHex) {
+    const clean = (teamName || "T").trim();
+    const abbr = escapeHtml(
+      clean
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((w) => w[0] || "")
+        .join("")
+        .toUpperCase()
+    );
+    const glow = colorHex && /^[0-9a-fA-F]{6}$/.test(colorHex)
+      ? `border-color: #${colorHex}55; box-shadow: inset 0 0 14px #${colorHex}26;`
+      : "";
+    if (!logoUrl) {
+      return `<div class="team-emblem" style="${glow}"><span class="team-fallback">${abbr}</span></div>`;
+    }
+    return `
+      <div class="team-emblem" style="${glow}">
+        <img class="team-logo-img" src="${escapeHtml(logoUrl)}" alt="" loading="lazy"
+             onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
+        <span class="team-fallback" style="display:none;">${abbr}</span>
+      </div>`;
+  }
+
+  function updateSportsChipCounts() {
+    const evs = state.allEvents || [];
+    const active = evs.filter((e) => e.status !== "finished");
+    const counts = {
+      all: active.length,
+      live: evs.filter((e) => e.status === "live").length,
+      hockey: active.filter((e) => e.sport === "hockey").length,
+      football: active.filter((e) => e.sport === "football").length,
+      basketball: active.filter((e) => e.sport === "basketball").length,
+      nfl: active.filter((e) => e.sport === "nfl").length,
+      finished: evs.filter((e) => e.status === "finished").length,
+      my_bets: (state.myBets || []).filter((b) => b.status === "pending").length,
+    };
+    document.querySelectorAll(".chip-cnt[data-cnt]").forEach((el) => {
+      const val = counts[el.dataset.cnt];
+      el.textContent = val > 0 ? `(${val})` : "";
+    });
+  }
+
+  function getFilteredEvents() {
+    const f = state.sportsFilter;
+    const q = (state.sportsSearch || "").trim().toLowerCase();
+    return (state.allEvents || []).filter((ev) => {
+      if (f === "live" && ev.status !== "live") return false;
+      else if (f === "finished" && ev.status !== "finished") return false;
+      else if (f === "all" && ev.status === "finished") return false;
+      else if (["hockey", "football", "basketball", "nfl"].includes(f) && (ev.sport !== f || ev.status === "finished")) {
+        return false;
+      }
+      if (q) {
+        const hay = `${ev.team_home} ${ev.team_away} ${ev.league}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   function renderEvents() {
     const eventsList = document.getElementById("events-list");
-    const betsList = document.getElementById("my-bets-list");
+    const betsSec = document.getElementById("my-bets-section");
     eventsList.classList.remove("hidden");
-    betsList.classList.add("hidden");
+    betsSec.classList.add("hidden");
 
-    if (!state.events.length) {
-      eventsList.innerHTML = `<div class="card-block muted">Матчей по выбранному фильтру нет.</div>`;
+    const filtered = getFilteredEvents();
+    if (!filtered.length) {
+      eventsList.innerHTML = `<div class="card-block muted">Матчей по выбранному фильтру пока нет.</div>`;
       return;
     }
 
-    const canSim = state.me && (state.me.demo_mode || state.me.is_admin);
+    const isSel = (eid, m, s) =>
+      state.selectedBet &&
+      state.selectedBet.eventId === eid &&
+      state.selectedBet.market === m &&
+      state.selectedBet.selection === s
+        ? "selected"
+        : "";
 
-    eventsList.innerHTML = state.events
-      .map((ev) => {
-        const isClosed = ev.status === "finished";
-        const statusCls = ev.status;
-        const statusText =
-          ev.status === "live"
-            ? `🔴 LIVE • ${escapeHtml(ev.match_clock)}`
-            : ev.status === "finished"
-            ? "🏁 Завершён"
-            : `🕒 ${escapeHtml(ev.match_clock || "Скоро")}`;
+    const fmtSpread = (v) => {
+      const n = Number(v);
+      return n > 0 ? `+${n}` : String(n);
+    };
 
-        const scoreText =
-          ev.status === "upcoming" ? "VS" : `${ev.score_home} : ${ev.score_away}`;
+    // Group by sport + league preserving priority order
+    const groups = [];
+    const groupMap = new Map();
+    for (const ev of filtered) {
+      const icon = (ev.sport_label || "").split(" ")[0] || "🏆";
+      const key = `${ev.sport}:${ev.league}`;
+      if (!groupMap.has(key)) {
+        const grp = { key, title: `${icon} ${ev.league}`, items: [] };
+        groupMap.set(key, grp);
+        groups.push(grp);
+      }
+      groupMap.get(key).items.push(ev);
+    }
 
-        const hasDraw = ev.odds_draw !== null && ev.odds_draw !== undefined;
-        const colsClass = hasDraw ? "cols-3" : "cols-2";
+    eventsList.innerHTML = groups
+      .map((grp) => {
+        const cardsHtml = grp.items
+          .map((ev) => {
+            const isClosed = ev.status === "finished";
+            const isLive = ev.status === "live";
+            const timeLabel = formatMatchDateTime(ev.start_time) || ev.match_clock || "Скоро";
+            const badgeText = isLive
+              ? `🔴 LIVE • ${escapeHtml(ev.match_clock)}`
+              : isClosed
+              ? "🏁 Завершён"
+              : `🕒 ${escapeHtml(timeLabel)}`;
 
-        const isSel = (m, s) =>
-          state.selectedBet &&
-          state.selectedBet.eventId === ev.id &&
-          state.selectedBet.market === m &&
-          state.selectedBet.selection === s
-            ? "selected"
-            : "";
+            const centerHtml =
+              ev.status === "upcoming"
+                ? `<div class="match-vs-pill">VS</div>`
+                : `<div class="live-score-board ${isLive ? "live" : ""}">${ev.score_home} : ${ev.score_away}</div>`;
+
+            const hasDraw = ev.odds_draw !== null && ev.odds_draw !== undefined;
+            const colsClass = hasDraw ? "cols-3" : "cols-2";
+            const hasTotal = ev.total_line !== null && ev.total_line !== undefined && ev.odds_over && ev.odds_under;
+            const hasSpread =
+              ev.spread_home !== null &&
+              ev.spread_home !== undefined &&
+              ev.odds_spread_home &&
+              ev.odds_spread_away;
+            const matchName = `${ev.team_home} — ${ev.team_away}`;
+
+            return `
+            <article class="pro-match-card ${isLive ? "is-live" : ""}">
+              <div class="pro-match-top">
+                <span class="pro-match-time">${escapeHtml(ev.odds_provider || "DraftKings")}</span>
+                <span class="status-tag ${ev.status}">${badgeText}</span>
+              </div>
+
+              <div class="pro-matchup">
+                <div class="pro-team">
+                  ${renderTeamEmblem(ev.home_logo, ev.team_home, ev.home_color)}
+                  <span class="pro-team-name">${escapeHtml(ev.team_home)}</span>
+                  ${ev.home_record ? `<span class="team-record">${escapeHtml(ev.home_record)}</span>` : ""}
+                </div>
+
+                <div class="match-center-box">
+                  ${centerHtml}
+                </div>
+
+                <div class="pro-team">
+                  ${renderTeamEmblem(ev.away_logo, ev.team_away, ev.away_color)}
+                  <span class="pro-team-name">${escapeHtml(ev.team_away)}</span>
+                  ${ev.away_record ? `<span class="team-record">${escapeHtml(ev.away_record)}</span>` : ""}
+                </div>
+              </div>
+
+              <div class="odds-grid ${colsClass}">
+                <button type="button" class="odd-tile ${isSel(ev.id, "1X2", "home")}" ${isClosed ? "disabled" : ""}
+                  data-eid="${ev.id}" data-market="1X2" data-sel="home"
+                  data-league="${escapeHtml(ev.league)}"
+                  data-label="П1 (${escapeHtml(ev.team_home)})" data-odds="${ev.odds_home}"
+                  data-match="${escapeHtml(matchName)}">
+                  <span class="odd-tile-lbl">П1</span>
+                  <span class="odd-tile-val">${Number(ev.odds_home).toFixed(2)}</span>
+                </button>
+                ${
+                  hasDraw
+                    ? `<button type="button" class="odd-tile ${isSel(ev.id, "1X2", "draw")}" ${isClosed ? "disabled" : ""}
+                        data-eid="${ev.id}" data-market="1X2" data-sel="draw"
+                        data-league="${escapeHtml(ev.league)}"
+                        data-label="Ничья (Х)" data-odds="${ev.odds_draw}"
+                        data-match="${escapeHtml(matchName)}">
+                        <span class="odd-tile-lbl">Х</span>
+                        <span class="odd-tile-val">${Number(ev.odds_draw).toFixed(2)}</span>
+                      </button>`
+                    : ""
+                }
+                <button type="button" class="odd-tile ${isSel(ev.id, "1X2", "away")}" ${isClosed ? "disabled" : ""}
+                  data-eid="${ev.id}" data-market="1X2" data-sel="away"
+                  data-league="${escapeHtml(ev.league)}"
+                  data-label="П2 (${escapeHtml(ev.team_away)})" data-odds="${ev.odds_away}"
+                  data-match="${escapeHtml(matchName)}">
+                  <span class="odd-tile-lbl">П2</span>
+                  <span class="odd-tile-val">${Number(ev.odds_away).toFixed(2)}</span>
+                </button>
+              </div>
+
+              ${
+                hasTotal || hasSpread
+                  ? `<div class="extra-markets">
+                      ${
+                        hasTotal
+                          ? `<div class="market-row">
+                              <span class="market-row-lbl">Тотал</span>
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "TOTAL", "over")}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="TOTAL" data-sel="over"
+                                data-league="${escapeHtml(ev.league)}"
+                                data-label="ТБ ${ev.total_line}" data-odds="${ev.odds_over}"
+                                data-match="${escapeHtml(matchName)}">
+                                <span class="lbl">ТБ ${ev.total_line}</span>
+                                <span class="val">${Number(ev.odds_over).toFixed(2)}</span>
+                              </button>
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "TOTAL", "under")}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="TOTAL" data-sel="under"
+                                data-league="${escapeHtml(ev.league)}"
+                                data-label="ТМ ${ev.total_line}" data-odds="${ev.odds_under}"
+                                data-match="${escapeHtml(matchName)}">
+                                <span class="lbl">ТМ ${ev.total_line}</span>
+                                <span class="val">${Number(ev.odds_under).toFixed(2)}</span>
+                              </button>
+                            </div>`
+                          : ""
+                      }
+                      ${
+                        hasSpread
+                          ? `<div class="market-row">
+                              <span class="market-row-lbl">Фора</span>
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "SPREAD", "spread_home")}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="SPREAD" data-sel="spread_home"
+                                data-league="${escapeHtml(ev.league)}"
+                                data-label="Ф1 (${fmtSpread(ev.spread_home)})" data-odds="${ev.odds_spread_home}"
+                                data-match="${escapeHtml(matchName)}">
+                                <span class="lbl">Ф1 (${fmtSpread(ev.spread_home)})</span>
+                                <span class="val">${Number(ev.odds_spread_home).toFixed(2)}</span>
+                              </button>
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "SPREAD", "spread_away")}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="SPREAD" data-sel="spread_away"
+                                data-league="${escapeHtml(ev.league)}"
+                                data-label="Ф2 (${fmtSpread(ev.spread_away)})" data-odds="${ev.odds_spread_away}"
+                                data-match="${escapeHtml(matchName)}">
+                                <span class="lbl">Ф2 (${fmtSpread(ev.spread_away)})</span>
+                                <span class="val">${Number(ev.odds_spread_away).toFixed(2)}</span>
+                              </button>
+                            </div>`
+                          : ""
+                      }
+                    </div>`
+                  : ""
+              }
+            </article>`;
+          })
+          .join("");
 
         return `
-        <article class="event-card">
-          <div class="event-top">
-            <span class="event-league">${escapeHtml(ev.sport_label)} • ${escapeHtml(ev.league)}</span>
-            <span class="status-tag ${statusCls}">${statusText}</span>
-          </div>
-          <div class="event-matchup">
-            <div class="team-side">
-              <span>${escapeHtml(ev.home_emoji)}</span>
-              <span>${escapeHtml(ev.team_home)}</span>
+          <div class="league-group">
+            <div class="league-header">
+              <span class="league-header-title">${escapeHtml(grp.title)}</span>
+              <span class="league-count">${grp.items.length}</span>
             </div>
-            <div class="event-score">${escapeHtml(scoreText)}</div>
-            <div class="team-side away">
-              <span>${escapeHtml(ev.team_away)}</span>
-              <span>${escapeHtml(ev.away_emoji)}</span>
-            </div>
-          </div>
-
-          <div class="odds-grid ${colsClass}">
-            <button type="button" class="odd-btn ${isSel("1X2", "home")}" ${isClosed ? "disabled" : ""}
-              data-eid="${ev.id}" data-market="1X2" data-sel="home"
-              data-label="П1 (${escapeHtml(ev.team_home)})" data-odds="${ev.odds_home}"
-              data-match="${escapeHtml(ev.team_home)} — ${escapeHtml(ev.team_away)}">
-              <span class="odd-lbl">П1</span>
-              <span class="odd-val">${Number(ev.odds_home).toFixed(2)}</span>
-            </button>
-            ${
-              hasDraw
-                ? `<button type="button" class="odd-btn ${isSel("1X2", "draw")}" ${isClosed ? "disabled" : ""}
-                    data-eid="${ev.id}" data-market="1X2" data-sel="draw"
-                    data-label="Ничья (Х)" data-odds="${ev.odds_draw}"
-                    data-match="${escapeHtml(ev.team_home)} — ${escapeHtml(ev.team_away)}">
-                    <span class="odd-lbl">Х</span>
-                    <span class="odd-val">${Number(ev.odds_draw).toFixed(2)}</span>
-                  </button>`
-                : ""
-            }
-            <button type="button" class="odd-btn ${isSel("1X2", "away")}" ${isClosed ? "disabled" : ""}
-              data-eid="${ev.id}" data-market="1X2" data-sel="away"
-              data-label="П2 (${escapeHtml(ev.team_away)})" data-odds="${ev.odds_away}"
-              data-match="${escapeHtml(ev.team_home)} — ${escapeHtml(ev.team_away)}">
-              <span class="odd-lbl">П2</span>
-              <span class="odd-val">${Number(ev.odds_away).toFixed(2)}</span>
-            </button>
-          </div>
-
-          ${
-            ev.total_line !== null && ev.total_line !== undefined
-              ? `<div class="odds-grid cols-2 odds-totals">
-                  <button type="button" class="odd-btn ${isSel("TOTAL", "over")}" ${isClosed ? "disabled" : ""}
-                    data-eid="${ev.id}" data-market="TOTAL" data-sel="over"
-                    data-label="ТБ ${ev.total_line}" data-odds="${ev.odds_over}"
-                    data-match="${escapeHtml(ev.team_home)} — ${escapeHtml(ev.team_away)}">
-                    <span class="odd-lbl">ТБ ${ev.total_line}</span>
-                    <span class="odd-val">${Number(ev.odds_over).toFixed(2)}</span>
-                  </button>
-                  <button type="button" class="odd-btn ${isSel("TOTAL", "under")}" ${isClosed ? "disabled" : ""}
-                    data-eid="${ev.id}" data-market="TOTAL" data-sel="under"
-                    data-label="ТМ ${ev.total_line}" data-odds="${ev.odds_under}"
-                    data-match="${escapeHtml(ev.team_home)} — ${escapeHtml(ev.team_away)}">
-                    <span class="odd-lbl">ТМ ${ev.total_line}</span>
-                    <span class="odd-val">${Number(ev.odds_under).toFixed(2)}</span>
-                  </button>
-                </div>`
-              : ""
-          }
-
-          ${
-            canSim && !isClosed
-              ? `<div class="event-admin-bar">
-                  <button type="button" class="btn btn-sm btn-ghost sim-event-btn" data-eid="${ev.id}">
-                    ⚡ Симулировать итог и расчёт
-                  </button>
-                </div>`
-              : ""
-          }
-        </article>`;
+            ${cardsHtml}
+          </div>`;
       })
       .join("");
 
-    eventsList.querySelectorAll(".odd-btn").forEach((btn) => {
+    eventsList.querySelectorAll(".odd-tile, .odd-pill-sm").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (btn.disabled) return;
         openBetSlip({
@@ -419,34 +562,41 @@
           label: btn.dataset.label,
           odds: Number(btn.dataset.odds),
           match: btn.dataset.match,
+          league: btn.dataset.league,
         });
-      });
-    });
-
-    eventsList.querySelectorAll(".sim-event-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const eid = Number(btn.dataset.eid);
-        btn.disabled = true;
-        try {
-          const res = await api(`/api/sports/events/${eid}/simulate`, { method: "POST" });
-          toast(`${res.message} (ставок: ${res.settled_bets_count})`, "success");
-          await Promise.all([loadMe(), loadEvents(), loadMyBets(), loadTransactions()]);
-        } catch (err) {
-          toast(err.message, "error");
-          btn.disabled = false;
-        }
       });
     });
   }
 
   function renderMyBets() {
     const eventsList = document.getElementById("events-list");
+    const betsSec = document.getElementById("my-bets-section");
+    const betsSummary = document.getElementById("bets-summary");
     const betsList = document.getElementById("my-bets-list");
     eventsList.classList.add("hidden");
-    betsList.classList.remove("hidden");
+    betsSec.classList.remove("hidden");
 
-    if (!state.myBets.length) {
-      betsList.innerHTML = `<div class="card-block muted">У вас пока нет ставок. Выберите матч в линии и нажмите на коэффициент!</div>`;
+    const bets = state.myBets || [];
+    const pendingBets = bets.filter((b) => b.status === "pending");
+    const potSum = pendingBets.reduce((s, b) => s + (b.potential_win || 0), 0);
+    const wonSum = bets.filter((b) => b.status === "won").reduce((s, b) => s + (b.payout || 0), 0);
+
+    betsSummary.innerHTML = `
+      <div class="bet-sum-box">
+        <span class="s-lbl">В игре</span>
+        <span class="s-val">${pendingBets.length}</span>
+      </div>
+      <div class="bet-sum-box">
+        <span class="s-lbl">Ожидается до</span>
+        <span class="s-val" style="color:var(--accent);">${formatStars(potSum)} ⭐</span>
+      </div>
+      <div class="bet-sum-box">
+        <span class="s-lbl">Выиграно</span>
+        <span class="s-val" style="color:var(--green);">+${formatStars(wonSum)} ⭐</span>
+      </div>`;
+
+    if (!bets.length) {
+      betsList.innerHTML = `<div class="card-block muted">У вас пока нет ставок. Выберите реальный матч в линии и нажмите на коэффициент!</div>`;
       return;
     }
 
@@ -457,7 +607,7 @@
       refunded: "↩️ Возврат",
     };
 
-    betsList.innerHTML = state.myBets
+    betsList.innerHTML = bets
       .map((b) => {
         const payoutText =
           b.status === "won"
@@ -465,15 +615,23 @@
             : b.status === "pending"
             ? `До ${formatStars(b.potential_win)} ⭐`
             : `${formatStars(b.payout)} ⭐`;
+        const hLogo = b.home_logo
+          ? `<img class="mini-logo" src="${escapeHtml(b.home_logo)}" alt="" onerror="this.style.display='none'" />`
+          : "";
+        const aLogo = b.away_logo
+          ? `<img class="mini-logo" src="${escapeHtml(b.away_logo)}" alt="" onerror="this.style.display='none'" />`
+          : "";
         return `
-        <article class="bet-card">
-          <div class="event-top">
-            <span class="event-league">${escapeHtml(b.sport_label)} • ${escapeHtml(b.league)}</span>
+        <article class="bet-ticket status-${escapeHtml(b.status)}">
+          <div class="pro-match-top">
+            <span class="pro-match-time">${escapeHtml(b.sport_label)} • ${escapeHtml(b.league)}</span>
             <span class="bet-status ${escapeHtml(b.status)}">${statusLabels[b.status] || b.status}</span>
           </div>
-          <div style="font-weight:700;margin-bottom:6px;">
-            ${escapeHtml(b.home_emoji)} ${escapeHtml(b.team_home)} — ${escapeHtml(b.team_away)} ${escapeHtml(b.away_emoji)}
-            ${b.event_status !== "upcoming" ? `(${b.score_home}:${b.score_away})` : ""}
+          <div class="bet-ticket-teams">
+            ${hLogo}
+            <span>${escapeHtml(b.team_home)} — ${escapeHtml(b.team_away)}</span>
+            ${aLogo}
+            ${b.event_status !== "upcoming" ? `<span class="muted">(${b.score_home}:${b.score_away})</span>` : ""}
           </div>
           <div class="row-between small">
             <span>Исход: <strong>${escapeHtml(b.selection_label)}</strong> @ ${Number(b.odds).toFixed(2)}</span>
@@ -846,6 +1004,9 @@
   function openBetSlip(bet) {
     state.selectedBet = bet;
     renderEvents();
+    const marketNames = { "1X2": "Исход", TOTAL: "Тотал", SPREAD: "Фора" };
+    document.getElementById("slip-market-badge").textContent = marketNames[bet.market] || bet.market;
+    document.getElementById("slip-league").textContent = bet.league || "";
     document.getElementById("slip-match").textContent = bet.match;
     document.getElementById("slip-selection").textContent = `${bet.label} @ ${bet.odds.toFixed(2)}`;
     document.getElementById("bet-slip").classList.remove("hidden");
@@ -863,6 +1024,8 @@
     if (!state.selectedBet) return;
     const stake = Math.max(0, Number(document.getElementById("slip-stake-input").value || 0));
     const pot = Math.round(stake * state.selectedBet.odds);
+    const profit = Math.max(0, pot - stake);
+    document.getElementById("slip-profit").textContent = `+${formatStars(profit)} ⭐`;
     document.getElementById("slip-potential").textContent = `${formatStars(pot)} ⭐`;
     document.getElementById("place-bet-btn").textContent = `Поставить ${formatStars(stake)} ⭐`;
   }
@@ -963,16 +1126,37 @@
     document.querySelectorAll("#sports-filters .chip").forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
     state.sportsFilter = chip.dataset.filter;
-    loadEvents();
+    if (state.sportsFilter === "my_bets") {
+      renderMyBets();
+    } else {
+      renderEvents();
+    }
   });
 
-  document.getElementById("seed-sports-btn").addEventListener("click", async () => {
+  document.getElementById("sports-search-input").addEventListener("input", (e) => {
+    state.sportsSearch = e.target.value || "";
+    if (state.sportsFilter === "my_bets") {
+      state.sportsFilter = "all";
+      document.querySelectorAll("#sports-filters .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.filter === "all");
+      });
+    }
+    renderEvents();
+  });
+
+  document.getElementById("refresh-sports-btn").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.classList.add("spinning");
+    btn.disabled = true;
     try {
-      const res = await api("/api/sports/seed-round", { method: "POST" });
-      toast(res.message, "success");
-      await loadEvents();
+      const res = await api("/api/sports/refresh", { method: "POST" });
+      await Promise.all([loadMe(), loadEvents()]);
+      toast(res.message || "Линия обновлена", "success");
     } catch (err) {
       toast(err.message, "error");
+    } finally {
+      btn.classList.remove("spinning");
+      btn.disabled = false;
     }
   });
 

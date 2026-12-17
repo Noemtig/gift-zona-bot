@@ -1,16 +1,22 @@
 (() => {
-  const STORAGE_KEY = "gift_zona_static_v1";
+  const STORAGE_KEY = "gift_zona_static_v2";
+  const LEGACY_KEY = "gift_zona_static_v1";
+  const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports";
   const STARTING_BALANCE = 1000;
   const DAILY_BONUS = 250;
   const REFERRAL_BONUS = 150;
   const WIN_INDEX = 36;
   const STRIP_LENGTH = 45;
+  const SYNC_TTL_MS = 60000;
+
+  let lastSyncAt = 0;
 
   const SPORT_LABELS = {
     hockey: "🏒 Хоккей",
     football: "⚽ Футбол",
-    esports: "🎮 Киберспорт",
     basketball: "🏀 Баскетбол",
+    nfl: "🏈 NFL",
+    esports: "🎮 Киберспорт",
   };
 
   const GIFTS = [
@@ -82,38 +88,30 @@
 
   function initialDb() {
     const now = Date.now();
-    const tgUser = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe
-      ? window.Telegram.WebApp.initDataUnsafe.user
-      : null;
+    const tgUser =
+      window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe
+        ? window.Telegram.WebApp.initDataUnsafe.user
+        : null;
+
+    let legacy = null;
+    try {
+      const rawOld = localStorage.getItem(LEGACY_KEY);
+      if (rawOld) legacy = JSON.parse(rawOld);
+    } catch (_) {}
 
     const user = {
       id: 1,
-      tg_id: tgUser && tgUser.id ? tgUser.id : 100001,
-      username: tgUser && tgUser.username ? tgUser.username : "demo_player",
-      first_name: tgUser && tgUser.first_name ? tgUser.first_name : "Demo Player",
-      balance: STARTING_BALANCE,
-      total_wagered: 0,
-      total_won: 0,
-      last_daily_bonus: null,
-      last_free_case: null,
+      tg_id: tgUser && tgUser.id ? tgUser.id : legacy?.user?.tg_id || 100001,
+      username: tgUser && tgUser.username ? tgUser.username : legacy?.user?.username || "demo_player",
+      first_name: tgUser && tgUser.first_name ? tgUser.first_name : legacy?.user?.first_name || "Demo Player",
+      balance: typeof legacy?.user?.balance === "number" ? legacy.user.balance : STARTING_BALANCE,
+      total_wagered: legacy?.user?.total_wagered || 0,
+      total_won: legacy?.user?.total_won || 0,
+      last_daily_bonus: legacy?.user?.last_daily_bonus || null,
+      last_free_case: legacy?.user?.last_free_case || null,
       is_admin: true,
       referrals_count: 0,
     };
-
-    const events = [
-      { id: 1, sport: "hockey", league: "КХЛ • Плей-офф", team_home: "СКА", team_away: "ЦСКА", home_emoji: "🔵", away_emoji: "🔴", status: "live", score_home: 2, score_away: 1, match_clock: "2-й период • 34'", odds_home: 1.85, odds_draw: 4.10, odds_away: 3.25, odds_over: 1.92, odds_under: 1.88, total_line: 4.5 },
-      { id: 2, sport: "hockey", league: "КХЛ • Восток", team_home: "Металлург Мг", team_away: "Авангард", home_emoji: "🦊", away_emoji: "🦅", status: "live", score_home: 1, score_away: 1, match_clock: "1-й период • 18'", odds_home: 2.15, odds_draw: 3.90, odds_away: 2.75, odds_over: 1.95, odds_under: 1.85, total_line: 4.5 },
-      { id: 3, sport: "hockey", league: "NHL", team_home: "Эдмонтон Ойлерз", team_away: "Флорида Пантерз", home_emoji: "🛢️", away_emoji: "🐆", status: "upcoming", score_home: 0, score_away: 0, match_clock: "Сегодня", odds_home: 2.05, odds_draw: 4.00, odds_away: 2.95, odds_over: 1.85, odds_under: 1.95, total_line: 5.5 },
-      { id: 4, sport: "hockey", league: "NHL", team_home: "Вашингтон Кэпиталз", team_away: "Тампа-Бэй Лайтнинг", home_emoji: "🦅", away_emoji: "⚡", status: "upcoming", score_home: 0, score_away: 0, match_clock: "Сегодня", odds_home: 2.35, odds_draw: 3.95, odds_away: 2.45, odds_over: 1.90, odds_under: 1.90, total_line: 5.5 },
-      { id: 5, sport: "football", league: "РПЛ • Дерби", team_home: "Зенит", team_away: "Спартак Москва", home_emoji: "🩵", away_emoji: "🟥", status: "live", score_home: 2, score_away: 1, match_clock: "58'", odds_home: 1.72, odds_draw: 3.65, odds_away: 4.50, odds_over: 1.80, odds_under: 2.00, total_line: 2.5 },
-      { id: 6, sport: "football", league: "Ла Лига • Эль-Класико", team_home: "Реал Мадрид", team_away: "Барселона", home_emoji: "👑", away_emoji: "🔵", status: "live", score_home: 1, score_away: 1, match_clock: "27'", odds_home: 2.10, odds_draw: 3.55, odds_away: 3.15, odds_over: 1.72, odds_under: 2.10, total_line: 2.5 },
-      { id: 7, sport: "football", league: "АПЛ", team_home: "Арсенал", team_away: "Ливерпуль", home_emoji: "🔴", away_emoji: "🦅", status: "upcoming", score_home: 0, score_away: 0, match_clock: "Сегодня", odds_home: 2.25, odds_draw: 3.40, odds_away: 2.95, odds_over: 1.78, odds_under: 2.02, total_line: 2.5 },
-      { id: 8, sport: "football", league: "Лига Чемпионов", team_home: "Бавария", team_away: "ПСЖ", home_emoji: "🛡️", away_emoji: "🗼", status: "upcoming", score_home: 0, score_away: 0, match_clock: "Вечер", odds_home: 1.95, odds_draw: 3.70, odds_away: 3.50, odds_over: 1.68, odds_under: 2.18, total_line: 2.5 },
-      { id: 9, sport: "esports", league: "CS2 • Major", team_home: "Team Spirit", team_away: "NAVI", home_emoji: "🐉", away_emoji: "💛", status: "live", score_home: 1, score_away: 0, match_clock: "Карта 2 • BO3", odds_home: 1.62, odds_draw: null, odds_away: 2.25, odds_over: 2.05, odds_under: 1.75, total_line: 2.5 },
-      { id: 10, sport: "esports", league: "Dota 2 • DreamLeague", team_home: "BetBoom Team", team_away: "Team Liquid", home_emoji: "💣", away_emoji: "🐴", status: "upcoming", score_home: 0, score_away: 0, match_clock: "BO3", odds_home: 1.95, odds_draw: null, odds_away: 1.82, odds_over: 1.95, odds_under: 1.85, total_line: 2.5 },
-      { id: 11, sport: "basketball", league: "Единая Лига ВТБ", team_home: "ЦСКА", team_away: "УНИКС", home_emoji: "🏀", away_emoji: "💚", status: "live", score_home: 48, score_away: 44, match_clock: "3-я четв.", odds_home: 1.68, odds_draw: null, odds_away: 2.15, odds_over: 1.88, odds_under: 1.92, total_line: 162.5 },
-      { id: 12, sport: "basketball", league: "NBA", team_home: "Лос-Анджелес Лейкерс", team_away: "Бостон Селтикс", home_emoji: "💜", away_emoji: "☘️", status: "upcoming", score_home: 0, score_away: 0, match_clock: "Ночь", odds_home: 2.30, odds_draw: null, odds_away: 1.62, odds_over: 1.90, odds_under: 1.90, total_line: 224.5 },
-    ].map((e) => ({ ...e, sport_label: SPORT_LABELS[e.sport] || e.sport }));
 
     const starterDrops = [
       ["Alex_KHL", "Спорт-Пак", "champion-cup"],
@@ -140,21 +138,27 @@
     });
 
     return {
-      seq: 100,
+      seq: legacy?.seq ? Math.max(legacy.seq, 200) : 200,
       user,
-      inventory: [],
-      withdrawals: [],
-      live_drops: starterDrops.reverse(),
-      events,
+      inventory: legacy?.inventory || [],
+      withdrawals: legacy?.withdrawals || [],
+      live_drops: legacy?.live_drops || starterDrops.reverse(),
+      events: [],
       bets: [],
-      redeemed_promos: [],
+      redeemed_promos: legacy?.redeemed_promos || [],
       promocodes: {
         GIFTZONA: { reward: 300, active: true },
         HOCKEY: { reward: 250, active: true },
         START500: { reward: 500, active: true },
       },
-      transactions: [
-        { id: 1, type: "welcome", amount: STARTING_BALANCE, description: "Стартовый баланс Gift Zona (GitHub Pages Demo)", created_at: new Date(now).toISOString() },
+      transactions: legacy?.transactions || [
+        {
+          id: 1,
+          type: "welcome",
+          amount: STARTING_BALANCE,
+          description: "Стартовый баланс Gift Zona",
+          created_at: new Date(now).toISOString(),
+        },
       ],
     };
   }
@@ -176,7 +180,7 @@
   }
 
   function nextId(db) {
-    db.seq = (db.seq || 100) + 1;
+    db.seq = (db.seq || 200) + 1;
     return db.seq;
   }
 
@@ -207,37 +211,270 @@
     db.transactions = db.transactions.slice(0, 50);
   }
 
-  function generateRealisticScore(ev) {
-    const curH = ev.score_home || 0;
-    const curA = ev.score_away || 0;
-    const wH = 1 / Math.max(1.05, ev.odds_home);
-    const wA = 1 / Math.max(1.05, ev.odds_away);
-    const wD = ev.odds_draw ? 1 / ev.odds_draw : 0;
-    const total = wH + wA + wD;
-    let roll = Math.random() * total;
-    let winner = "home";
-    if (roll < wH) winner = "home";
-    else if (roll < wH + wA) winner = "away";
-    else winner = "draw";
+  // --- ESPN Real Sports Feed ---
+  function americanToDecimal(rawOdds) {
+    if (rawOdds === null || rawOdds === undefined) return null;
+    const s = String(rawOdds).trim().toUpperCase();
+    if (!s || s === "OFF" || s === "N/A" || s === "NL" || s === "--") return null;
+    if (s === "EVEN" || s === "EV" || s === "PK") return 2.0;
+    const val = Number(s.replace("+", ""));
+    if (!Number.isFinite(val) || val === 0) return null;
+    if (val > 0) return Number((1 + val / 100).toFixed(2));
+    return Number((1 + 100 / Math.abs(val)).toFixed(2));
+  }
 
-    if (ev.sport === "esports") {
-      if (winner === "home") return [2, Math.min(1, Math.max(curA, Math.random() < 0.5 ? 0 : 1))];
-      return [Math.min(1, Math.max(curH, Math.random() < 0.5 ? 0 : 1)), 2];
+  function safeFloat(val) {
+    if (val === null || val === undefined) return null;
+    const n = Number(String(val).trim().replace(/^[oOuU+]+/, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function safeScore(val) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.trunc(n) : 0;
+  }
+
+  function pickOdds(node, key) {
+    if (!node || typeof node !== "object") return null;
+    for (const b of ["close", "open", "current"]) {
+      if (node[b] && node[b][key] !== undefined && node[b][key] !== null) return node[b][key];
     }
-    if (ev.sport === "basketball") {
-      let sh = Math.max(curH + 20, 78 + Math.floor(Math.random() * 30));
-      let sa = Math.max(curA + 20, 78 + Math.floor(Math.random() * 30));
-      if (winner === "home" && sh <= sa) sh = sa + 4;
-      else if (winner === "away" && sa <= sh) sa = sh + 4;
-      else if (sh === sa) sh += 3;
-      return [sh, sa];
+    return node[key] !== undefined ? node[key] : null;
+  }
+
+  function parseEspnScoreboard(payload, sport, leagueTitle) {
+    const out = [];
+    const rawEvents = payload?.events || [];
+    for (const ev of rawEvents) {
+      const comp = ev.competitions?.[0];
+      if (!comp) continue;
+      const competitors = comp.competitors || [];
+      const homeComp = competitors.find((c) => c.homeAway === "home");
+      const awayComp = competitors.find((c) => c.homeAway === "away");
+      if (!homeComp || !awayComp) continue;
+
+      const homeTeam = homeComp.team || {};
+      const awayTeam = awayComp.team || {};
+      const statusType = comp.status?.type || ev.status?.type || {};
+      const state = statusType.state || "pre";
+      const normStatus = state === "in" ? "live" : state === "post" ? "finished" : "upcoming";
+      const matchClock =
+        normStatus === "finished"
+          ? "Завершён"
+          : String(statusType.shortDetail || statusType.detail || "").trim();
+
+      const oddsObj = comp.odds?.[0] || {};
+      const ml = oddsObj.moneyline || {};
+      const oddsHome = americanToDecimal(pickOdds(ml.home, "odds") ?? oddsObj.homeTeamOdds?.moneyLine);
+      const oddsAway = americanToDecimal(pickOdds(ml.away, "odds") ?? oddsObj.awayTeamOdds?.moneyLine);
+      const oddsDraw = americanToDecimal(pickOdds(ml.draw, "odds") ?? oddsObj.drawOdds?.moneyLine);
+
+      if (normStatus === "upcoming" && (!oddsHome || !oddsAway)) continue;
+
+      const tot = oddsObj.total || {};
+      const totalLine = safeFloat(oddsObj.overUnder) ?? safeFloat(pickOdds(tot.over, "line"));
+      let oddsOver = americanToDecimal(pickOdds(tot.over, "odds"));
+      let oddsUnder = americanToDecimal(pickOdds(tot.under, "odds"));
+      if (totalLine !== null) {
+        if (!oddsOver) oddsOver = 1.9;
+        if (!oddsUnder) oddsUnder = 1.9;
+      }
+
+      const ps = oddsObj.pointSpread || {};
+      let spreadHome = safeFloat(pickOdds(ps.home, "line")) ?? safeFloat(oddsObj.spread);
+      let spreadAway = safeFloat(pickOdds(ps.away, "line"));
+      if (spreadAway === null && spreadHome !== null) spreadAway = Number((-spreadHome).toFixed(2));
+      let oddsSpreadHome = americanToDecimal(pickOdds(ps.home, "odds"));
+      let oddsSpreadAway = americanToDecimal(pickOdds(ps.away, "odds"));
+      if (spreadHome !== null && (!oddsSpreadHome || !oddsSpreadAway)) {
+        spreadHome = null;
+        spreadAway = null;
+        oddsSpreadHome = null;
+        oddsSpreadAway = null;
+      }
+
+      out.push({
+        external_id: `espn:${sport}:${ev.id}`,
+        sport,
+        sport_label: SPORT_LABELS[sport] || sport,
+        league: leagueTitle,
+        team_home: (homeTeam.shortDisplayName || homeTeam.displayName || "Home").trim(),
+        team_away: (awayTeam.shortDisplayName || awayTeam.displayName || "Away").trim(),
+        home_logo: homeTeam.logo || "",
+        away_logo: awayTeam.logo || "",
+        home_color: String(homeTeam.color || "").replace(/^#/, ""),
+        away_color: String(awayTeam.color || "").replace(/^#/, ""),
+        home_record: homeComp.records?.[0]?.summary || "",
+        away_record: awayComp.records?.[0]?.summary || "",
+        start_time: ev.date || "",
+        status: normStatus,
+        score_home: safeScore(homeComp.score),
+        score_away: safeScore(awayComp.score),
+        match_clock: matchClock,
+        odds_home: oddsHome || 1.9,
+        odds_draw: oddsDraw,
+        odds_away: oddsAway || 1.9,
+        odds_over: oddsOver,
+        odds_under: oddsUnder,
+        total_line: totalLine,
+        spread_home: spreadHome,
+        odds_spread_home: oddsSpreadHome,
+        spread_away: spreadAway,
+        odds_spread_away: oddsSpreadAway,
+        odds_provider: oddsObj.provider?.displayName || oddsObj.provider?.name || "DraftKings",
+      });
     }
-    let sh = curH + Math.floor(Math.random() * (ev.sport === "hockey" ? 4 : 3));
-    let sa = curA + Math.floor(Math.random() * (ev.sport === "hockey" ? 4 : 3));
-    if (winner === "home" && sh <= sa) sh = sa + 1;
-    else if (winner === "away" && sa <= sh) sa = sh + 1;
-    else if (winner === "draw") sh = sa = Math.max(sh, sa, ev.sport === "hockey" ? 1 : 0);
-    return [sh, sa];
+    return out;
+  }
+
+  function formatYmdEst(offsetDays = 0) {
+    const estMs = Date.now() - 5 * 3600 * 1000 + offsetDays * 86400 * 1000;
+    const d = new Date(estMs);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    return `${y}${m}${day}`;
+  }
+
+  function buildFeedSpecs() {
+    const d0 = formatYmdEst(0);
+    const d1 = formatYmdEst(1);
+    return [
+      ["hockey", "NHL", `${ESPN_BASE}/hockey/nhl/scoreboard`],
+      ["hockey", "NHL", `${ESPN_BASE}/hockey/nhl/scoreboard?dates=${d0}`],
+      ["hockey", "NHL", `${ESPN_BASE}/hockey/nhl/scoreboard?dates=${d1}`],
+      ["football", "АПЛ", `${ESPN_BASE}/soccer/eng.1/scoreboard`],
+      ["football", "Ла Лига", `${ESPN_BASE}/soccer/esp.1/scoreboard`],
+      ["football", "Серия А", `${ESPN_BASE}/soccer/ita.1/scoreboard`],
+      ["football", "Бундеслига", `${ESPN_BASE}/soccer/ger.1/scoreboard`],
+      ["football", "Лига Чемпионов", `${ESPN_BASE}/soccer/uefa.champions/scoreboard`],
+      ["football", "Лига Европы", `${ESPN_BASE}/soccer/uefa.europa/scoreboard`],
+      ["football", "Лига Конференций", `${ESPN_BASE}/soccer/uefa.europa.conf/scoreboard`],
+      ["football", "РПЛ", `${ESPN_BASE}/soccer/rus.1/scoreboard`],
+      ["basketball", "NBA", `${ESPN_BASE}/basketball/nba/scoreboard`],
+      ["basketball", "NBA", `${ESPN_BASE}/basketball/nba/scoreboard?dates=${d0}`],
+      ["basketball", "NBA", `${ESPN_BASE}/basketball/nba/scoreboard?dates=${d1}`],
+      ["nfl", "NFL", `${ESPN_BASE}/football/nfl/scoreboard`],
+    ];
+  }
+
+  function settleEventBetsInDb(db, ev, sh, sa) {
+    const total = sh + sa;
+    let count = 0;
+    for (const b of db.bets) {
+      if (b.event_id !== ev.id || b.status !== "pending") continue;
+      count += 1;
+      let outcome = "lost";
+      if (b.market === "1X2") {
+        if (b.selection === "home" && sh > sa) outcome = "won";
+        else if (b.selection === "draw" && sh === sa) outcome = "won";
+        else if (b.selection === "away" && sh < sa) outcome = "won";
+      } else if (b.market === "TOTAL" && ev.total_line != null) {
+        if (total === ev.total_line) outcome = "refunded";
+        else if (b.selection === "over" && total > ev.total_line) outcome = "won";
+        else if (b.selection === "under" && total < ev.total_line) outcome = "won";
+      } else if (b.market === "SPREAD") {
+        if (b.selection === "spread_home" && ev.spread_home != null) {
+          const diff = sh + Number(ev.spread_home) - sa;
+          outcome = diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
+        } else if (b.selection === "spread_away" && ev.spread_away != null) {
+          const diff = sa + Number(ev.spread_away) - sh;
+          outcome = diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
+        }
+      }
+      b.status = outcome;
+      if (outcome === "won") {
+        b.payout = b.potential_win;
+        db.user.balance += b.payout;
+        db.user.total_won += b.payout;
+        addTx(db, "bet_win", b.payout, `Выигрыш ставки: ${ev.team_home} ${sh}:${sa} ${ev.team_away}`);
+      } else if (outcome === "refunded") {
+        b.payout = b.stake;
+        db.user.balance += b.payout;
+        addTx(db, "bet_refund", b.payout, `Возврат ставки: ${ev.team_home} ${sh}:${sa} ${ev.team_away}`);
+      }
+    }
+    return count;
+  }
+
+  async function syncRealEvents(force = false) {
+    const nowMs = Date.now();
+    const db = loadDb();
+    if (!force && db.events.length > 0 && nowMs - lastSyncAt < SYNC_TTL_MS) {
+      return { skipped: true, total: db.events.length, settled_bets_count: 0 };
+    }
+
+    const specs = buildFeedSpecs();
+    const fetchedMap = new Map();
+
+    await Promise.allSettled(
+      specs.map(async ([sport, league, url]) => {
+        const resp = await fetch(url);
+        if (!resp.ok) return;
+        const json = await resp.json();
+        const parsed = parseEspnScoreboard(json, sport, league);
+        for (const ev of parsed) {
+          const prev = fetchedMap.get(ev.external_id);
+          if (!prev || (ev.odds_home !== 1.9 && ev.odds_away !== 1.9)) {
+            fetchedMap.set(ev.external_id, ev);
+          }
+        }
+      })
+    );
+
+    if (fetchedMap.size === 0) {
+      return { skipped: false, total: db.events.length, settled_bets_count: 0 };
+    }
+
+    const freshDb = loadDb();
+    let inserted = 0;
+    let updated = 0;
+    let settledCount = 0;
+
+    for (const item of fetchedMap.values()) {
+      const existing = freshDb.events.find((e) => e.external_id === item.external_id);
+      if (!existing) {
+        freshDb.events.push({ ...item, id: nextId(freshDb) });
+        inserted += 1;
+        continue;
+      }
+
+      const wasFinished = existing.status === "finished";
+      existing.league = item.league;
+      existing.team_home = item.team_home;
+      existing.team_away = item.team_away;
+      existing.home_logo = item.home_logo || existing.home_logo;
+      existing.away_logo = item.away_logo || existing.away_logo;
+      existing.home_color = item.home_color || existing.home_color;
+      existing.away_color = item.away_color || existing.away_color;
+      existing.home_record = item.home_record || existing.home_record;
+      existing.away_record = item.away_record || existing.away_record;
+      existing.start_time = item.start_time;
+      existing.score_home = item.score_home;
+      existing.score_away = item.score_away;
+      existing.match_clock = item.match_clock;
+      existing.status = item.status;
+
+      if (item.odds_home !== 1.9) existing.odds_home = item.odds_home;
+      if (item.odds_away !== 1.9) existing.odds_away = item.odds_away;
+      if (item.odds_draw != null) existing.odds_draw = item.odds_draw;
+      if (item.total_line != null) existing.total_line = item.total_line;
+      if (item.odds_over != null) existing.odds_over = item.odds_over;
+      if (item.odds_under != null) existing.odds_under = item.odds_under;
+      if (item.spread_home != null) existing.spread_home = item.spread_home;
+      if (item.odds_spread_home != null) existing.odds_spread_home = item.odds_spread_home;
+      if (item.spread_away != null) existing.spread_away = item.spread_away;
+      if (item.odds_spread_away != null) existing.odds_spread_away = item.odds_spread_away;
+
+      if (!wasFinished && item.status === "finished") {
+        settledCount += settleEventBetsInDb(freshDb, existing, item.score_home, item.score_away);
+      }
+      updated += 1;
+    }
+
+    saveDb(freshDb);
+    lastSyncAt = Date.now();
+    return { skipped: false, inserted, updated, total: fetchedMap.size, settled_bets_count: settledCount };
   }
 
   async function handle(path, options = {}) {
@@ -260,7 +497,7 @@
         demo_mode: true,
         daily_bonus_amount: DAILY_BONUS,
         referral_bonus_amount: REFERRAL_BONUS,
-        bot_username: "gift_zona_demo_bot",
+        bot_username: "Casinoisshitbot",
         is_https_webapp: true,
       };
     }
@@ -402,14 +639,31 @@
     }
 
     if (pathname === "/api/sports/events" && method === "GET") {
+      await syncRealEvents(false);
+      const freshDb = loadDb();
       const sport = url.searchParams.get("sport");
       const statusF = url.searchParams.get("status");
-      let list = [...db.events];
+      let list = [...freshDb.events];
       if (sport && sport !== "all") list = list.filter((e) => e.sport === sport);
       if (statusF && statusF !== "all") list = list.filter((e) => e.status === statusF);
+
       const order = { live: 0, upcoming: 1, finished: 2 };
-      list.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || b.id - a.id);
+      list.sort((a, b) => {
+        const oa = order[a.status] ?? 9;
+        const ob = order[b.status] ?? 9;
+        if (oa !== ob) return oa - ob;
+        if (a.status === "finished") return String(b.start_time).localeCompare(String(a.start_time));
+        return String(a.start_time).localeCompare(String(b.start_time));
+      });
       return { events: list };
+    }
+
+    if (pathname === "/api/sports/refresh" && method === "POST") {
+      const res = await syncRealEvents(true);
+      return {
+        ...res,
+        message: `Линия обновлена (${res.total} матчей)`,
+      };
     }
 
     if (pathname === "/api/sports/bets" && method === "POST") {
@@ -428,8 +682,18 @@
       } else if (body.market === "TOTAL") {
         if (body.selection === "over") { odds = ev.odds_over; label = `ТБ ${ev.total_line}`; }
         if (body.selection === "under") { odds = ev.odds_under; label = `ТМ ${ev.total_line}`; }
+      } else if (body.market === "SPREAD") {
+        const fmt = (n) => (Number(n) > 0 ? `+${Number(n)}` : String(Number(n)));
+        if (body.selection === "spread_home" && ev.spread_home != null) {
+          odds = ev.odds_spread_home;
+          label = `Ф1 (${fmt(ev.spread_home)})`;
+        }
+        if (body.selection === "spread_away" && ev.spread_away != null) {
+          odds = ev.odds_spread_away;
+          label = `Ф2 (${fmt(ev.spread_away)})`;
+        }
       }
-      if (!odds) throw new Error("Выбранный исход недоступен");
+      if (!odds || odds <= 1.0) throw new Error("Выбранный исход недоступен");
       if (db.user.balance < stake) throw new Error(`Недостаточно звёзд. Баланс: ${db.user.balance} ⭐`);
 
       db.user.balance -= stake;
@@ -443,8 +707,10 @@
         league: ev.league,
         team_home: ev.team_home,
         team_away: ev.team_away,
-        home_emoji: ev.home_emoji,
-        away_emoji: ev.away_emoji,
+        home_logo: ev.home_logo || "",
+        away_logo: ev.away_logo || "",
+        home_color: ev.home_color || "",
+        away_color: ev.away_color || "",
         score_home: ev.score_home,
         score_away: ev.score_away,
         event_status: ev.status,
@@ -472,72 +738,17 @@
       const enriched = db.bets.map((b) => {
         const ev = db.events.find((e) => e.id === b.event_id);
         return ev
-          ? { ...b, score_home: ev.score_home, score_away: ev.score_away, event_status: ev.status }
+          ? {
+              ...b,
+              score_home: ev.score_home,
+              score_away: ev.score_away,
+              event_status: ev.status,
+              home_logo: ev.home_logo || b.home_logo || "",
+              away_logo: ev.away_logo || b.away_logo || "",
+            }
           : b;
       });
       return { bets: enriched };
-    }
-
-    const simMatch = pathname.match(/^\/api\/sports\/events\/(\d+)\/simulate$/);
-    if (simMatch && method === "POST") {
-      const eid = Number(simMatch[1]);
-      const ev = db.events.find((e) => e.id === eid);
-      if (!ev) throw new Error("Событие не найдено");
-      if (ev.status === "finished") throw new Error("Матч уже завершён");
-
-      const [sh, sa] = generateRealisticScore(ev);
-      ev.status = "finished";
-      ev.score_home = sh;
-      ev.score_away = sa;
-      ev.match_clock = "Завершён";
-
-      const total = sh + sa;
-      let count = 0;
-      for (const b of db.bets) {
-        if (b.event_id !== eid || b.status !== "pending") continue;
-        count += 1;
-        let outcome = "lost";
-        if (b.market === "1X2") {
-          if (b.selection === "home" && sh > sa) outcome = "won";
-          else if (b.selection === "draw" && sh === sa) outcome = "won";
-          else if (b.selection === "away" && sh < sa) outcome = "won";
-        } else if (b.market === "TOTAL" && ev.total_line != null) {
-          if (total === ev.total_line) outcome = "refunded";
-          else if (b.selection === "over" && total > ev.total_line) outcome = "won";
-          else if (b.selection === "under" && total < ev.total_line) outcome = "won";
-        }
-        b.status = outcome;
-        if (outcome === "won") {
-          b.payout = b.potential_win;
-          db.user.balance += b.payout;
-          db.user.total_won += b.payout;
-          addTx(db, "bet_win", b.payout, `Выигрыш ставки: ${ev.team_home} ${sh}:${sa} ${ev.team_away}`);
-        } else if (outcome === "refunded") {
-          b.payout = b.stake;
-          db.user.balance += b.payout;
-          addTx(db, "bet_refund", b.payout, `Возврат ставки: ${ev.team_home} ${sh}:${sa} ${ev.team_away}`);
-        }
-      }
-      saveDb(db);
-      return {
-        event: ev,
-        settled_bets_count: count,
-        message: `Матч ${ev.team_home} — ${ev.team_away} завершён со счётом ${sh}:${sa}`,
-      };
-    }
-
-    if (pathname === "/api/sports/seed-round" && method === "POST") {
-      const pool = [
-        { sport: "hockey", league: "КХЛ", team_home: "Ак Барс", team_away: "Салават Юлаев", home_emoji: "🐆", away_emoji: "💚", status: "live", score_home: 1, score_away: 0, match_clock: "1-й период • 15'", odds_home: 2.05, odds_draw: 3.85, odds_away: 2.95, odds_over: 1.90, odds_under: 1.90, total_line: 4.5 },
-        { sport: "football", league: "РПЛ", team_home: "Динамо Москва", team_away: "Локомотив", home_emoji: "🔵", away_emoji: "🚂", status: "live", score_home: 1, score_away: 1, match_clock: "42'", odds_home: 2.20, odds_draw: 3.35, odds_away: 3.10, odds_over: 1.85, odds_under: 1.95, total_line: 2.5 },
-        { sport: "esports", league: "CS2 • IEM", team_home: "FaZe Clan", team_away: "G2 Esports", home_emoji: "🔴", away_emoji: "🥷", status: "live", score_home: 1, score_away: 1, match_clock: "Карта 3 • BO3", odds_home: 1.88, odds_draw: null, odds_away: 1.88, odds_over: 1.75, odds_under: 2.05, total_line: 2.5 },
-        { sport: "basketball", league: "NBA", team_home: "Денвер Наггетс", team_away: "Голден Стэйт", home_emoji: "⛏️", away_emoji: "🌉", status: "upcoming", score_home: 0, score_away: 0, match_clock: "Ночь", odds_home: 1.74, odds_draw: null, odds_away: 2.10, odds_over: 1.92, odds_under: 1.88, total_line: 228.5 },
-      ];
-      pool.forEach((ev) => {
-        db.events.unshift({ ...ev, id: nextId(db), sport_label: SPORT_LABELS[ev.sport] });
-      });
-      saveDb(db);
-      return { added: pool.length, message: `Добавлено ${pool.length} новых матчей в линию!` };
     }
 
     if (pathname === "/api/bonus/daily" && method === "POST") {
@@ -598,5 +809,5 @@
     throw new Error(`Неизвестный метод: ${method} ${pathname}`);
   }
 
-  window.GiftZonaStaticBackend = { handle };
+  window.GiftZonaStaticBackend = { handle, americanToDecimal, parseEspnScoreboard };
 })();

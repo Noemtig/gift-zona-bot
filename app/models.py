@@ -11,8 +11,8 @@ class WithdrawRequest(BaseModel):
 
 class PlaceBetRequest(BaseModel):
     event_id: int
-    market: Literal["1X2", "TOTAL"]
-    selection: Literal["home", "draw", "away", "over", "under"]
+    market: Literal["1X2", "TOTAL", "SPREAD"]
+    selection: Literal["home", "draw", "away", "over", "under", "spread_home", "spread_away"]
     stake: int = Field(..., ge=10, le=1000000)
 
 

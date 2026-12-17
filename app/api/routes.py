@@ -108,8 +108,22 @@ async def api_sports_events(
     sport: Optional[str] = Query(default=None),
     status_filter: Optional[str] = Query(default=None, alias="status"),
 ) -> dict[str, Any]:
+    await sports_service.ensure_fresh_events()
     events = await sports_service.list_events(sport=sport, status_filter=status_filter)
     return {"events": events}
+
+
+@router.post("/sports/refresh")
+async def api_refresh_sports(request: Request) -> dict[str, Any]:
+    res = await sports_service.sync_real_events(force=True)
+    await _notify_settled_bets(request, res)
+    return {
+        "inserted": res.get("inserted", 0),
+        "updated": res.get("updated", 0),
+        "total": res.get("total", 0),
+        "settled_bets_count": res.get("settled_bets_count", 0),
+        "message": f"Обновлено матчей: {res.get('total', 0)}",
+    }
 
 
 @router.post("/sports/bets")
