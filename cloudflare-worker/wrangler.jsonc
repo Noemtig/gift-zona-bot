@@ -1,0 +1,37 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "arsbet-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "arsbet-db",
+      "database_id": "34479f12-1452-41a4-8f99-08d1645a6a30"
+    }
+  ],
+  "vars": {
+    "ADMIN_IDS": "6145371289,100001",
+    "BOT_USERNAME": "Casinoisshitbot",
+    "WEBAPP_URL": "https://noemtig.github.io/gift-zona-bot/?v=11",
+    "DEMO_MODE": "true",
+    "STARTING_BALANCE": "1000",
+    "DAILY_BONUS": "250",
+    "REFERRAL_BONUS": "150"
+  },
+  "triggers": {
+    "crons": ["*/2 * * * *"]
+  }
+}

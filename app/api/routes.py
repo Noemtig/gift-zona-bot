@@ -312,6 +312,16 @@ async def api_admin_settle_event(
     return res
 
 
+@router.get("/admin/users")
+async def api_admin_users(admin: dict[str, Any] = Depends(_require_admin)) -> dict[str, Any]:
+    async with get_db() as db:
+        cur = await db.execute(
+            "SELECT id, tg_id, username, first_name, balance, total_wagered, total_won, is_admin, created_at FROM users ORDER BY id DESC LIMIT 100"
+        )
+        rows = [dict(r) for r in await cur.fetchall()]
+        return {"users": rows}
+
+
 @router.get("/admin/stats")
 async def api_admin_stats(admin: dict[str, Any] = Depends(_require_admin)) -> dict[str, Any]:
     async with get_db() as db:

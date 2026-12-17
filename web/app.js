@@ -22,6 +22,7 @@
     inventory: { items: [], withdrawals: [], owned_count: 0, total_owned_value: 0 },
     transactions: [],
     adminWithdrawals: [],
+    adminUsers: [],
     activeTab: "cases",
     sportsFilter: "all",
     sportsSearch: "",
@@ -130,13 +131,15 @@
     }, 3200);
   }
 
+  const CLOUD_API_BASE = "https://arsbet-api.arsbet-cloud.workers.dev";
   const urlParams = new URLSearchParams(window.location.search);
   const customApiBase = (urlParams.get("api") || "").trim().replace(/\/$/, "");
+  const useLocalDemo = urlParams.get("demo") === "local";
+  const apiBase =
+    customApiBase || (window.location.hostname.endsWith("github.io") && !useLocalDemo ? CLOUD_API_BASE : "");
   const isStaticHost =
-    !customApiBase &&
-    (window.location.hostname.endsWith("github.io") ||
-      window.location.protocol === "file:" ||
-      Boolean(window.__STATIC_DEMO__));
+    !apiBase &&
+    (useLocalDemo || window.location.protocol === "file:" || Boolean(window.__STATIC_DEMO__));
 
   async function api(path, options = {}) {
     if (isStaticHost && window.GiftZonaStaticBackend) {
@@ -149,7 +152,7 @@
     if (options.body && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
-    const targetUrl = customApiBase ? `${customApiBase}${path}` : path;
+    const targetUrl = apiBase ? `${apiBase}${path}` : path;
     const res = await fetch(targetUrl, { ...options, headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -242,6 +245,15 @@
     const res = await api("/api/admin/withdrawals");
     state.adminWithdrawals = res.withdrawals || [];
     renderAdminWithdrawals();
+  }
+
+  async function loadAdminUsers() {
+    if (!state.me || !state.me.is_admin) return;
+    try {
+      const res = await api("/api/admin/users");
+      state.adminUsers = res.users || [];
+      renderAdminUsers();
+    } catch (_) {}
   }
 
   // --- Renderers ---
@@ -1173,6 +1185,38 @@
     );
   }
 
+  function renderAdminUsers() {
+    const el = document.getElementById("admin-users-list");
+    if (!el) return;
+    const list = state.adminUsers || [];
+    if (!list.length) {
+      el.innerHTML = `<div class="muted small">Пока нет зарегистрированных игроков.</div>`;
+      return;
+    }
+    el.innerHTML = list
+      .map(
+        (u) => `
+      <div class="list-row adm-user-row" data-tg-id="${u.tg_id}" style="cursor:pointer;" title="Нажмите, чтобы подставить ID">
+        <div>
+          <strong>${escapeHtml(u.first_name || "Игрок")}${u.is_admin ? " 🛡" : ""}</strong>
+          <div class="muted small">${u.username ? `@${escapeHtml(u.username)} • ` : ""}ID ${u.tg_id}</div>
+        </div>
+        <strong style="color:var(--gold)">${formatStars(u.balance)} ⭐</strong>
+      </div>`
+      )
+      .join("");
+
+    el.querySelectorAll(".adm-user-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        const input = document.getElementById("admin-give-tgid");
+        if (input) {
+          input.value = row.dataset.tgId;
+          toast(`Выбран ID ${row.dataset.tgId}`, "info");
+        }
+      });
+    });
+  }
+
   // --- Case Modal & Roulette ---
   function renderStripItems(items, winIndex = -1) {
     const track = document.getElementById("roulette-track");
@@ -1586,6 +1630,7 @@
     if (tab === "profile") {
       loadTransactions();
       loadAdminWithdrawals();
+      loadAdminUsers();
     }
   }
 
@@ -1726,7 +1771,7 @@
       setBalance(res.new_balance);
       toast(res.message, "success");
       haptic("success");
-      await Promise.all([loadMe(), loadTransactions()]);
+      await Promise.all([loadMe(), loadTransactions(), loadAdminUsers()]);
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1738,7 +1783,7 @@
       setBalance(res.new_balance);
       toast(res.message, "success");
       haptic("success");
-      await Promise.all([loadMe(), loadTransactions()]);
+      await Promise.all([loadMe(), loadTransactions(), loadAdminUsers()]);
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1758,7 +1803,7 @@
       input.value = "";
       toast(res.message, "success");
       haptic("success");
-      await Promise.all([loadMe(), loadTransactions()]);
+      await Promise.all([loadMe(), loadTransactions(), loadAdminUsers()]);
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1780,7 +1825,10 @@
     }
   });
 
-  document.getElementById("refresh-admin-btn").addEventListener("click", loadAdminWithdrawals);
+  document.getElementById("refresh-admin-btn").addEventListener("click", () => {
+    loadAdminWithdrawals();
+    loadAdminUsers();
+  });
 
   // Inventory filters & bulk sell listeners
   document.getElementById("inventory-status-filters").addEventListener("click", (e) => {
@@ -1856,7 +1904,7 @@
       }
       toast(res.message, "success");
       haptic("success");
-      await Promise.all([loadMe(), loadTransactions()]);
+      await Promise.all([loadMe(), loadTransactions(), loadAdminUsers()]);
     } catch (err) {
       toast(err.message, "error");
     }
