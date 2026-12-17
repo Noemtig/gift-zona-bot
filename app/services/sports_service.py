@@ -13,6 +13,12 @@ from fastapi import HTTPException, status
 from app.database import db_lock, get_db, utcnow_iso
 from app.services.espn_provider import fetch_all_real_events
 from app.services.khl_provider import fetch_khl_events
+from app.services.markets_engine import (
+    build_event_markets,
+    count_event_outcomes,
+    evaluate_market_outcome,
+    resolve_market_selection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,48 +40,14 @@ def reset_sync_cache() -> None:
 
 
 def _resolve_selection(ev: Any, market: str, selection: str) -> tuple[float, str]:
-    odds: float | None = None
-    selection_label = ""
-
-    if market == "1X2":
-        if selection == "home":
-            odds = ev["odds_home"]
-            selection_label = f"П1 ({ev['team_home']})"
-        elif selection == "draw":
-            odds = ev["odds_draw"]
-            selection_label = "Ничья (Х)"
-        elif selection == "away":
-            odds = ev["odds_away"]
-            selection_label = f"П2 ({ev['team_away']})"
-        else:
-            raise HTTPException(status_code=400, detail="Некорректный исход для рынка 1X2")
-    elif market == "TOTAL":
-        if ev["total_line"] is None:
-            raise HTTPException(status_code=400, detail="Рынок тотала недоступен для этого матча")
-        if selection == "over":
-            odds = ev["odds_over"]
-            selection_label = f"ТБ {ev['total_line']}"
-        elif selection == "under":
-            odds = ev["odds_under"]
-            selection_label = f"ТМ {ev['total_line']}"
-        else:
-            raise HTTPException(status_code=400, detail="Некорректный исход для рынка Тотал")
-    elif market == "SPREAD":
-        if selection == "spread_home" and ev["spread_home"] is not None:
-            odds = ev["odds_spread_home"]
-            selection_label = f"Ф1 ({float(ev['spread_home']):+g})"
-        elif selection == "spread_away" and ev["spread_away"] is not None:
-            odds = ev["odds_spread_away"]
-            selection_label = f"Ф2 ({float(ev['spread_away']):+g})"
-        else:
-            raise HTTPException(status_code=400, detail="Рынок форы недоступен для этого матча")
-    else:
-        raise HTTPException(status_code=400, detail="Неизвестный рынок ставок")
-
-    if odds is None or odds <= 1.0:
+    ev_dict = dict(ev)
+    resolved = resolve_market_selection(ev_dict, market, selection)
+    if not resolved:
         raise HTTPException(status_code=400, detail="Выбранный исход недоступен для данного матча")
-
-    return float(odds), selection_label
+    odds, label = resolved
+    if odds <= 1.0:
+        raise HTTPException(status_code=400, detail="Коэффициент недоступен")
+    return odds, label
 
 
 def _evaluate_outcome(
@@ -83,38 +55,9 @@ def _evaluate_outcome(
     selection: str,
     score_home: int,
     score_away: int,
-    total_line: float | None,
-    spread_home: float | None,
-    spread_away: float | None,
+    ev: Any,
 ) -> str:
-    if market == "1X2":
-        if selection == "home" and score_home > score_away:
-            return "won"
-        if selection == "draw" and score_home == score_away:
-            return "won"
-        if selection == "away" and score_home < score_away:
-            return "won"
-        return "lost"
-
-    if market == "TOTAL" and total_line is not None:
-        total_score = score_home + score_away
-        if total_score == total_line:
-            return "refunded"
-        if selection == "over" and total_score > total_line:
-            return "won"
-        if selection == "under" and total_score < total_line:
-            return "won"
-        return "lost"
-
-    if market == "SPREAD":
-        if selection == "spread_home" and spread_home is not None:
-            diff = (score_home + float(spread_home)) - score_away
-            return "won" if diff > 0 else ("refunded" if diff == 0 else "lost")
-        if selection == "spread_away" and spread_away is not None:
-            diff = (score_away + float(spread_away)) - score_home
-            return "won" if diff > 0 else ("refunded" if diff == 0 else "lost")
-
-    return "lost"
+    return evaluate_market_outcome(market, selection, score_home, score_away, dict(ev))
 
 
 async def _settle_event_in_db(
@@ -155,9 +98,7 @@ async def _settle_event_in_db(
             bet["selection"],
             score_home,
             score_away,
-            ev["total_line"],
-            ev["spread_home"],
-            ev["spread_away"],
+            ev,
         )
         payout = 0
         if outcome == "won":
@@ -225,9 +166,7 @@ async def _settle_event_in_db(
             leg["selection"],
             score_home,
             score_away,
-            ev["total_line"],
-            ev["spread_home"],
-            ev["spread_away"],
+            ev,
         )
         await db.execute(
             "UPDATE express_legs SET status = ?, settled_at = ? WHERE id = ?",
@@ -553,7 +492,25 @@ async def list_events(sport: Optional[str] = None, status_filter: Optional[str] 
         rows = [dict(r) for r in await cur.fetchall()]
         for r in rows:
             r["sport_label"] = SPORT_LABELS.get(r["sport"], r["sport"])
+            r["markets_count"] = count_event_outcomes(r)
         return rows
+
+
+async def get_event_markets(event_id: int) -> dict[str, Any]:
+    async with get_db() as db:
+        cur = await db.execute("SELECT * FROM sports_events WHERE id = ?", (event_id,))
+        row = await cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Спортивное событие не найдено")
+        ev = dict(row)
+        ev["sport_label"] = SPORT_LABELS.get(ev["sport"], ev["sport"])
+        markets = build_event_markets(ev)
+        total_outcomes = sum(len(g["items"]) for g in markets)
+        return {
+            "event": ev,
+            "markets": markets,
+            "total_outcomes": total_outcomes,
+        }
 
 
 async def place_bet(

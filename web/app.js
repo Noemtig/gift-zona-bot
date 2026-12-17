@@ -30,6 +30,7 @@
     withdrawTargetInvId: null,
     slipItems: [],
     slipExpanded: false,
+    marketsModal: { event: null, markets: [], category: "all" },
   };
 
   // --- Audio (Web Audio API) ---
@@ -385,9 +386,13 @@
         ? "selected"
         : "";
 
+    const fmtNum = (v) => {
+      const n = Number(v);
+      return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+    };
     const fmtSpread = (v) => {
       const n = Number(v);
-      return n > 0 ? `+${n}` : String(n);
+      return n > 0 ? `+${fmtNum(n)}` : fmtNum(n);
     };
 
     // Group by sport + league preserving priority order
@@ -495,20 +500,20 @@
                         hasTotal
                           ? `<div class="market-row">
                               <span class="market-row-lbl">Тотал</span>
-                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "TOTAL", "over")}" ${isClosed ? "disabled" : ""}
-                                data-eid="${ev.id}" data-market="TOTAL" data-sel="over"
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "TOTAL", `over:${fmtNum(ev.total_line)}`)}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="TOTAL" data-sel="over:${fmtNum(ev.total_line)}"
                                 data-league="${escapeHtml(ev.league)}"
-                                data-label="ТБ ${ev.total_line}" data-odds="${ev.odds_over}"
+                                data-label="ТБ ${fmtNum(ev.total_line)}" data-odds="${ev.odds_over}"
                                 data-match="${escapeHtml(matchName)}">
-                                <span class="lbl">ТБ ${ev.total_line}</span>
+                                <span class="lbl">ТБ ${fmtNum(ev.total_line)}</span>
                                 <span class="val">${Number(ev.odds_over).toFixed(2)}</span>
                               </button>
-                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "TOTAL", "under")}" ${isClosed ? "disabled" : ""}
-                                data-eid="${ev.id}" data-market="TOTAL" data-sel="under"
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "TOTAL", `under:${fmtNum(ev.total_line)}`)}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="TOTAL" data-sel="under:${fmtNum(ev.total_line)}"
                                 data-league="${escapeHtml(ev.league)}"
-                                data-label="ТМ ${ev.total_line}" data-odds="${ev.odds_under}"
+                                data-label="ТМ ${fmtNum(ev.total_line)}" data-odds="${ev.odds_under}"
                                 data-match="${escapeHtml(matchName)}">
-                                <span class="lbl">ТМ ${ev.total_line}</span>
+                                <span class="lbl">ТМ ${fmtNum(ev.total_line)}</span>
                                 <span class="val">${Number(ev.odds_under).toFixed(2)}</span>
                               </button>
                             </div>`
@@ -518,16 +523,16 @@
                         hasSpread
                           ? `<div class="market-row">
                               <span class="market-row-lbl">Фора</span>
-                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "SPREAD", "spread_home")}" ${isClosed ? "disabled" : ""}
-                                data-eid="${ev.id}" data-market="SPREAD" data-sel="spread_home"
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "SPREAD", `home:${fmtNum(ev.spread_home)}`)}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="SPREAD" data-sel="home:${fmtNum(ev.spread_home)}"
                                 data-league="${escapeHtml(ev.league)}"
                                 data-label="Ф1 (${fmtSpread(ev.spread_home)})" data-odds="${ev.odds_spread_home}"
                                 data-match="${escapeHtml(matchName)}">
                                 <span class="lbl">Ф1 (${fmtSpread(ev.spread_home)})</span>
                                 <span class="val">${Number(ev.odds_spread_home).toFixed(2)}</span>
                               </button>
-                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "SPREAD", "spread_away")}" ${isClosed ? "disabled" : ""}
-                                data-eid="${ev.id}" data-market="SPREAD" data-sel="spread_away"
+                              <button type="button" class="odd-pill-sm ${isSel(ev.id, "SPREAD", `away:${fmtNum(ev.spread_away)}`)}" ${isClosed ? "disabled" : ""}
+                                data-eid="${ev.id}" data-market="SPREAD" data-sel="away:${fmtNum(ev.spread_away)}"
                                 data-league="${escapeHtml(ev.league)}"
                                 data-label="Ф2 (${fmtSpread(ev.spread_away)})" data-odds="${ev.odds_spread_away}"
                                 data-match="${escapeHtml(matchName)}">
@@ -538,6 +543,14 @@
                           : ""
                       }
                     </div>`
+                  : ""
+              }
+              ${
+                !isClosed
+                  ? `<button type="button" class="more-markets-btn" data-open-markets="${ev.id}">
+                      <span>📊 Все рынки (Двойной шанс, ОЗ, ИТ, Счёт)</span>
+                      <span>+${ev.markets_count || 20} ›</span>
+                    </button>`
                   : ""
               }
             </article>`;
@@ -556,6 +569,121 @@
       .join("");
 
     eventsList.querySelectorAll(".odd-tile, .odd-pill-sm").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        toggleSlipSelection({
+          eventId: Number(btn.dataset.eid),
+          market: btn.dataset.market,
+          selection: btn.dataset.sel,
+          label: btn.dataset.label,
+          odds: Number(btn.dataset.odds),
+          match: btn.dataset.match,
+          league: btn.dataset.league,
+        });
+      });
+    });
+
+    eventsList.querySelectorAll("[data-open-markets]").forEach((btn) => {
+      btn.addEventListener("click", () => openEventMarketsModal(Number(btn.dataset.openMarkets)));
+    });
+  }
+
+  // --- All Event Markets Modal ---
+  async function openEventMarketsModal(eventId) {
+    const modal = document.getElementById("markets-modal");
+    const bodyEl = document.getElementById("markets-modal-body");
+    const heroEl = document.getElementById("markets-modal-hero");
+    bodyEl.innerHTML = `<div class="card-block muted">Загрузка росписи...</div>`;
+    heroEl.innerHTML = "";
+    modal.classList.remove("hidden");
+
+    try {
+      const res = await api(`/api/sports/events/${eventId}/markets`);
+      state.marketsModal = {
+        event: res.event,
+        markets: res.markets || [],
+        category: "all",
+      };
+      document.querySelectorAll("#markets-cat-tabs .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.mcat === "all");
+      });
+
+      const ev = res.event;
+      document.getElementById("markets-modal-title").textContent = `${ev.team_home} — ${ev.team_away}`;
+      document.getElementById("markets-modal-sub").textContent = `${ev.sport_label} • ${ev.league} • ${res.total_outcomes} исходов`;
+
+      const isLive = ev.status === "live";
+      const center =
+        ev.status === "upcoming"
+          ? `<div class="match-vs-pill">${escapeHtml(formatMatchDateTime(ev.start_time) || "VS")}</div>`
+          : `<div class="live-score-board ${isLive ? "live" : ""}">${ev.score_home} : ${ev.score_away}</div>`;
+
+      heroEl.innerHTML = `
+        <div class="pro-matchup" style="margin-bottom:0;">
+          <div class="pro-team">
+            ${renderTeamEmblem(ev.home_logo, ev.team_home, ev.home_color)}
+            <span class="pro-team-name">${escapeHtml(ev.team_home)}</span>
+            ${ev.home_record ? `<span class="team-record">${escapeHtml(ev.home_record)}</span>` : ""}
+          </div>
+          <div class="match-center-box">${center}</div>
+          <div class="pro-team">
+            ${renderTeamEmblem(ev.away_logo, ev.team_away, ev.away_color)}
+            <span class="pro-team-name">${escapeHtml(ev.team_away)}</span>
+            ${ev.away_record ? `<span class="team-record">${escapeHtml(ev.away_record)}</span>` : ""}
+          </div>
+        </div>`;
+
+      renderMarketsModalBody();
+    } catch (err) {
+      bodyEl.innerHTML = `<div class="card-block muted">Ошибка: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderMarketsModalBody() {
+    const modal = document.getElementById("markets-modal");
+    if (modal.classList.contains("hidden") || !state.marketsModal.event) return;
+
+    const ev = state.marketsModal.event;
+    const cat = state.marketsModal.category;
+    const isClosed = ev.status === "finished";
+    const matchName = `${ev.team_home} — ${ev.team_away}`;
+    const groups = (state.marketsModal.markets || []).filter((g) => cat === "all" || g.category === cat);
+
+    const bodyEl = document.getElementById("markets-modal-body");
+    if (!groups.length) {
+      bodyEl.innerHTML = `<div class="card-block muted">В этой категории нет рынков для данного вида спорта.</div>`;
+      return;
+    }
+
+    const isSel = (m, s) =>
+      state.slipItems.some((item) => item.eventId === ev.id && item.market === m && item.selection === s)
+        ? "selected"
+        : "";
+
+    bodyEl.innerHTML = groups
+      .map((grp) => {
+        const gridCls = grp.cols === 3 ? "market-grid-3" : "market-grid-2";
+        const tiles = grp.items
+          .map(
+            (it) => `
+          <button type="button" class="odd-tile ${isSel(it.market, it.selection)}" ${isClosed ? "disabled" : ""}
+            data-eid="${ev.id}" data-market="${escapeHtml(it.market)}" data-sel="${escapeHtml(it.selection)}"
+            data-league="${escapeHtml(ev.league)}" data-label="${escapeHtml(it.label)}"
+            data-odds="${it.odds}" data-match="${escapeHtml(matchName)}">
+            <span class="odd-tile-lbl">${escapeHtml(it.short_label)}</span>
+            <span class="odd-tile-val">${Number(it.odds).toFixed(2)}</span>
+          </button>`
+          )
+          .join("");
+        return `
+          <div class="market-group-card">
+            <div class="market-group-title">${escapeHtml(grp.title)}</div>
+            <div class="${gridCls}">${tiles}</div>
+          </div>`;
+      })
+      .join("");
+
+    bodyEl.querySelectorAll(".odd-tile").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (btn.disabled) return;
         toggleSlipSelection({
@@ -1076,6 +1204,7 @@
       state.slipExpanded = false;
     }
     renderEvents();
+    renderMarketsModalBody();
     renderSlipUI();
     haptic("light");
   }
@@ -1084,6 +1213,7 @@
     state.slipItems = state.slipItems.filter((x) => x.eventId !== eventId);
     if (state.slipItems.length === 0) state.slipExpanded = false;
     renderEvents();
+    renderMarketsModalBody();
     renderSlipUI();
   }
 
@@ -1091,6 +1221,7 @@
     state.slipItems = [];
     state.slipExpanded = false;
     if (state.sportsFilter !== "my_bets") renderEvents();
+    renderMarketsModalBody();
     renderSlipUI();
   }
 
@@ -1305,6 +1436,15 @@
       btn.classList.remove("spinning");
       btn.disabled = false;
     }
+  });
+
+  document.getElementById("markets-cat-tabs").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    document.querySelectorAll("#markets-cat-tabs .chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    state.marketsModal.category = chip.dataset.mcat;
+    renderMarketsModalBody();
   });
 
   document.getElementById("coupon-bar-info").addEventListener("click", () => {

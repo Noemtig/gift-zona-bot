@@ -1406,7 +1406,7 @@ input:focus {
   transform: translateX(-50%);
   width: calc(100% - 20px);
   max-width: 540px;
-  z-index: 50;
+  z-index: 70;
   background: #141a2b;
   border: 1px solid rgba(56, 189, 248, 0.45);
   border-radius: 18px;
@@ -1536,7 +1536,7 @@ input:focus {
   transform: translateX(-50%);
   width: calc(100% - 20px);
   max-width: 540px;
-  z-index: 48;
+  z-index: 65;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1686,11 +1686,89 @@ input:focus {
   transform: translateX(-50%);
   width: calc(100% - 28px);
   max-width: 520px;
-  z-index: 80;
+  z-index: 85;
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+}
+
+/* More Markets Button & Modal */
+.more-markets-btn {
+  width: 100%;
+  margin-top: 9px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.07);
+  color: #7dd3fc;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.more-markets-btn:hover {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.modal-markets {
+  z-index: 55;
+}
+
+.modal-markets-sheet {
+  max-height: 90vh;
+  padding-bottom: 86px;
+}
+
+.match-modal-hero {
+  background: rgba(11, 14, 23, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.market-cat-chips {
+  padding-bottom: 10px;
+}
+
+.markets-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.market-group-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  padding: 12px;
+}
+
+.market-group-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 9px;
+}
+
+.market-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.market-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
 }
 
 .toast {

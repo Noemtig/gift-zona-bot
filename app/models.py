@@ -9,17 +9,32 @@ class WithdrawRequest(BaseModel):
     target_username: str = Field(..., min_length=2, max_length=64)
 
 
+MarketType = Literal[
+    "1X2",
+    "DOUBLE_CHANCE",
+    "TOTAL",
+    "SPREAD",
+    "BTTS",
+    "TEAM_TOTAL_HOME",
+    "TEAM_TOTAL_AWAY",
+    "RESULT_AND_TOTAL",
+    "WIN_TO_NIL",
+    "ODD_EVEN",
+    "CORRECT_SCORE",
+]
+
+
 class PlaceBetRequest(BaseModel):
     event_id: int
-    market: Literal["1X2", "TOTAL", "SPREAD"]
-    selection: Literal["home", "draw", "away", "over", "under", "spread_home", "spread_away"]
+    market: MarketType
+    selection: str = Field(..., min_length=1, max_length=32)
     stake: int = Field(..., ge=10, le=1000000)
 
 
 class ExpressLegRequest(BaseModel):
     event_id: int
-    market: Literal["1X2", "TOTAL", "SPREAD"]
-    selection: Literal["home", "draw", "away", "over", "under", "spread_home", "spread_away"]
+    market: MarketType
+    selection: str = Field(..., min_length=1, max_length=32)
 
 
 class PlaceExpressBetRequest(BaseModel):

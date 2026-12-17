@@ -612,3 +612,142 @@ def test_express_bets_lifecycle(client, monkeypatch):
 
     me = client.get("/api/me").json()
     assert me["balance"] == 1000 - 200 + 440
+
+
+def test_extended_markets_and_settlement(client, monkeypatch):
+    sports_service.reset_sync_cache()
+
+    feed = [
+        {
+            "external_id": "khl:7001",
+            "sport": "hockey",
+            "league": "КХЛ",
+            "team_home": "СКА",
+            "team_away": "ЦСКА",
+            "start_time": "2026-12-18T15:00Z",
+            "status": "upcoming",
+            "score_home": 0,
+            "score_away": 0,
+            "match_clock": "",
+            "odds_home": 2.05,
+            "odds_draw": 4.10,
+            "odds_away": 3.00,
+            "total_line": 5.5,
+            "odds_over": 1.92,
+            "odds_under": 1.88,
+            "spread_home": -1.5,
+            "odds_spread_home": 2.65,
+            "spread_away": 1.5,
+            "odds_spread_away": 1.48,
+            "odds_provider": "КХЛ • Линия",
+        },
+        {
+            "external_id": "espn:basketball:7002",
+            "sport": "basketball",
+            "league": "NBA",
+            "team_home": "Celtics",
+            "team_away": "Heat",
+            "start_time": "2026-12-18T18:00Z",
+            "status": "upcoming",
+            "score_home": 0,
+            "score_away": 0,
+            "match_clock": "",
+            "odds_home": 1.65,
+            "odds_draw": None,
+            "odds_away": 2.30,
+            "total_line": 218.5,
+            "odds_over": 1.90,
+            "odds_under": 1.90,
+            "spread_home": -3.5,
+            "odds_spread_home": 1.91,
+            "spread_away": 3.5,
+            "odds_spread_away": 1.91,
+            "odds_provider": "DraftKings",
+        },
+    ]
+
+    async def mock_espn():
+        return [dict(feed[1])]
+
+    async def mock_khl():
+        return [dict(feed[0])]
+
+    monkeypatch.setattr(sports_service, "fetch_all_real_events", mock_espn)
+    monkeypatch.setattr(sports_service, "fetch_khl_events", mock_khl)
+
+    client.post("/api/sports/refresh")
+    evs = client.get("/api/sports/events").json()["events"]
+    khl_ev = next(e for e in evs if e["league"] == "КХЛ")
+    nba_ev = next(e for e in evs if e["league"] == "NBA")
+
+    assert khl_ev["markets_count"] >= 30
+    assert nba_ev["markets_count"] >= 20
+
+    mk_khl = client.get(f"/api/sports/events/{khl_ev['id']}/markets").json()
+    khl_keys = {g["key"] for g in mk_khl["markets"]}
+    assert {
+        "1X2",
+        "DOUBLE_CHANCE",
+        "TOTAL",
+        "SPREAD",
+        "BTTS",
+        "TEAM_TOTAL_HOME",
+        "TEAM_TOTAL_AWAY",
+        "RESULT_AND_TOTAL",
+        "WIN_TO_NIL",
+        "ODD_EVEN",
+        "CORRECT_SCORE",
+    }.issubset(khl_keys)
+
+    mk_nba = client.get(f"/api/sports/events/{nba_ev['id']}/markets").json()
+    nba_keys = {g["key"] for g in mk_nba["markets"]}
+    assert {"1X2", "TOTAL", "SPREAD", "TEAM_TOTAL_HOME", "TEAM_TOTAL_AWAY", "ODD_EVEN"}.issubset(nba_keys)
+
+    # Place single bets across multiple new market types on KHL match (final score will be 3:1 -> total 4, even, home wins, BTTS yes, IT1>2.5, 3:1 exact)
+    selections = [
+        ("DOUBLE_CHANCE", "1X"),
+        ("BTTS", "yes"),
+        ("TOTAL", "over:3.5"),
+        ("SPREAD", "home:0"),
+        ("TEAM_TOTAL_HOME", "over:2.5"),
+        ("ODD_EVEN", "even"),
+        ("RESULT_AND_TOTAL", "home_under"),  # 4 < 5.5 -> won
+        ("WIN_TO_NIL", "home"),              # away scored 1 -> lost
+        ("CORRECT_SCORE", "3:1"),            # exact -> won
+    ]
+    placed_ids = []
+    for mkt, sel in selections:
+        r = client.post("/api/sports/bets", json={"event_id": khl_ev["id"], "market": mkt, "selection": sel, "stake": 50})
+        assert r.status_code == 200, f"Failed {mkt}/{sel}: {r.text}"
+        placed_ids.append((mkt, sel, r.json()["bet"]["id"]))
+
+    # Also express bet combining KHL DOUBLE_CHANCE 1X + NBA TEAM_TOTAL_HOME over
+    nba_tt = next(g for g in mk_nba["markets"] if g["key"] == "TEAM_TOTAL_HOME")["items"][0]
+    r_exp = client.post(
+        "/api/sports/express",
+        json={
+            "legs": [
+                {"event_id": khl_ev["id"], "market": "DOUBLE_CHANCE", "selection": "1X"},
+                {"event_id": nba_ev["id"], "market": "TEAM_TOTAL_HOME", "selection": nba_tt["selection"]},
+            ],
+            "stake": 100,
+        },
+    )
+    assert r_exp.status_code == 200
+
+    # Settle KHL 3:1
+    r_settle = client.post(f"/api/admin/events/{khl_ev['id']}/settle", json={"score_home": 3, "score_away": 1})
+    assert r_settle.status_code == 200
+
+    bets = client.get("/api/sports/bets").json()["bets"]
+    by_id = {b["id"]: b for b in bets if b.get("bet_type") == "single"}
+
+    for mkt, sel, bid in placed_ids:
+        if mkt == "WIN_TO_NIL":
+            assert by_id[bid]["status"] == "lost"
+        else:
+            assert by_id[bid]["status"] == "won", f"{mkt}/{sel} expected won, got {by_id[bid]['status']}"
+
+    # Test Draw-no-bet (SPREAD home:0) refund on draw score 110:110 in NBA
+    r_nba_dnb = client.post("/api/sports/bets", json={"event_id": nba_ev["id"], "market": "SPREAD", "selection": "home:-3.5", "stake": 50})
+    assert r_nba_dnb.status_code == 200

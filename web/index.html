@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Gift Zona — Кейсы и Ставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -320,10 +320,38 @@
     </div>
   </div>
 
+  <!-- All Match Markets Modal -->
+  <div id="markets-modal" class="modal modal-markets hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="markets-modal"></div>
+    <div class="modal-sheet modal-markets-sheet">
+      <div class="modal-head">
+        <div>
+          <h2 id="markets-modal-title">Роспись матча</h2>
+          <p id="markets-modal-sub" class="muted small"></p>
+        </div>
+        <button class="icon-btn" data-close-modal="markets-modal" type="button">✕</button>
+      </div>
+
+      <div id="markets-modal-hero" class="match-modal-hero"></div>
+
+      <div id="markets-cat-tabs" class="chips-scroll market-cat-chips">
+        <button class="chip active" data-mcat="all" type="button">Все</button>
+        <button class="chip" data-mcat="outcomes" type="button">Исходы</button>
+        <button class="chip" data-mcat="totals" type="button">Тоталы</button>
+        <button class="chip" data-mcat="spreads" type="button">Форы</button>
+        <button class="chip" data-mcat="team_totals" type="button">Инд. тотал</button>
+        <button class="chip" data-mcat="combos" type="button">Комбо / ОЗ</button>
+        <button class="chip" data-mcat="score" type="button">Точный счёт</button>
+      </div>
+
+      <div id="markets-modal-body" class="markets-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="./static-backend.js?v=3"></script>
-  <script src="./app.js?v=3"></script>
+  <script src="./static-backend.js?v=4"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

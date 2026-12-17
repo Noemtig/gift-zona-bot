@@ -548,54 +548,482 @@
     }
   }
 
-  function resolveSelection(ev, market, selection) {
-    let odds = null;
-    let label = "";
-    if (market === "1X2") {
-      if (selection === "home") { odds = ev.odds_home; label = `П1 (${ev.team_home})`; }
-      if (selection === "draw") { odds = ev.odds_draw; label = "Ничья (Х)"; }
-      if (selection === "away") { odds = ev.odds_away; label = `П2 (${ev.team_away})`; }
-    } else if (market === "TOTAL") {
-      if (selection === "over") { odds = ev.odds_over; label = `ТБ ${ev.total_line}`; }
-      if (selection === "under") { odds = ev.odds_under; label = `ТМ ${ev.total_line}`; }
-    } else if (market === "SPREAD") {
-      const fmt = (n) => (Number(n) > 0 ? `+${Number(n)}` : String(Number(n)));
-      if (selection === "spread_home" && ev.spread_home != null) {
-        odds = ev.odds_spread_home;
-        label = `Ф1 (${fmt(ev.spread_home)})`;
-      }
-      if (selection === "spread_away" && ev.spread_away != null) {
-        odds = ev.odds_spread_away;
-        label = `Ф2 (${fmt(ev.spread_away)})`;
+  // --- Full Markets Engine (11 market types) ---
+  function clampVal(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function probToMarketOdd(prob, margin = 1.06, lo = 1.06, hi = 35.0) {
+    const safeP = clampVal(prob, 0.015, 0.94);
+    return Number(clampVal(1 / (safeP * margin), lo, hi).toFixed(2));
+  }
+
+  function mathErf(x) {
+    const sign = x >= 0 ? 1 : -1;
+    const ax = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * ax);
+    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+    return sign * y;
+  }
+
+  function normCdf(x, mu, sd) {
+    return 0.5 * (1 + mathErf((x - mu) / (Math.max(0.5, sd) * Math.SQRT2)));
+  }
+
+  function fmtNum(v) {
+    const n = Number(v);
+    return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+  }
+
+  function fmtSigned(v) {
+    const n = Number(v);
+    if (n === 0) return "0";
+    const s = fmtNum(Math.abs(n));
+    return n > 0 ? `+${s}` : `-${s}`;
+  }
+
+  function getBaseTotalLine(ev) {
+    if (ev.total_line != null) return Number(ev.total_line);
+    if (ev.sport === "football") return 2.5;
+    if (ev.sport === "hockey") return 5.5;
+    if (ev.sport === "basketball") return 220.5;
+    return 44.5;
+  }
+
+  function estimateLambdas(ev) {
+    const sport = ev.sport || "football";
+    const oh = Number(ev.odds_home || 2.0);
+    const oa = Number(ev.odds_away || 2.5);
+    const od = ev.odds_draw ? Number(ev.odds_draw) : null;
+
+    const rH = 1 / Math.max(1.05, oh);
+    const rA = 1 / Math.max(1.05, oa);
+    const rD = od ? 1 / Math.max(1.5, od) : 0;
+    const shareH = clampVal((rH + 0.5 * rD) / (rH + rA + rD || 1), 0.22, 0.78);
+
+    const baseTotal = getBaseTotalLine(ev);
+    let totalEst;
+    if (ev.total_line != null && ev.odds_over && ev.odds_under) {
+      const po = 1 / Math.max(1.05, Number(ev.odds_over));
+      const pu = 1 / Math.max(1.05, Number(ev.odds_under));
+      const pOv = po / (po + pu);
+      totalEst = clampVal(baseTotal + (pOv - 0.5) * (sport === "football" ? 1.3 : 1.8), 1.3, 7.6);
+    } else {
+      totalEst = sport === "football" ? 2.6 : 5.2;
+    }
+
+    const diffScale = sport === "hockey" ? 0.72 : 0.95;
+    const delta = (shareH - 0.5) * diffScale;
+    return [
+      clampVal(totalEst * (0.5 + delta), 0.45, 5.2),
+      clampVal(totalEst * (0.5 - delta), 0.45, 5.2),
+    ];
+  }
+
+  function buildGridMarkets(ev) {
+    const sport = ev.sport || "football";
+    const homeName = ev.team_home || "Хозяева";
+    const awayName = ev.team_away || "Гости";
+    const hasDraw = ev.odds_draw != null;
+    const baseTotal = getBaseTotalLine(ev);
+
+    const [lamH, lamA] = estimateLambdas(ev);
+    const ph = poissonProbs(lamH, 10);
+    const pa = poissonProbs(lamA, 10);
+    const mat = Array.from({ length: 11 }, (_, i) => Array.from({ length: 11 }, (_, j) => ph[i] * pa[j]));
+
+    let pHome = 0, pDraw = 0, pAway = 0, pBtts = 0, pEven = 0, pHNil = 0, pANil = 0;
+    for (let i = 0; i <= 10; i++) {
+      if (i >= 1) pHNil += mat[i][0];
+      if (i >= 1) pANil += mat[0][i];
+      for (let j = 0; j <= 10; j++) {
+        const p = mat[i][j];
+        if (i > j) pHome += p;
+        else if (i === j) pDraw += p;
+        else pAway += p;
+        if (i >= 1 && j >= 1) pBtts += p;
+        if ((i + j) % 2 === 0) pEven += p;
       }
     }
-    if (!odds || odds <= 1.0) throw new Error("Выбранный исход недоступен");
-    return { odds: Number(odds), label };
+
+    const rawH = 1 / Math.max(1.05, Number(ev.odds_home));
+    const rawA = 1 / Math.max(1.05, Number(ev.odds_away));
+    const rawD = hasDraw ? 1 / Math.max(1.5, Number(ev.odds_draw)) : 0;
+    const rawSum = rawH + rawA + rawD || 1;
+    const ch = rawH / rawSum, cd = rawD / rawSum, ca = rawA / rawSum;
+
+    const groups = [];
+
+    const mainItems = [
+      { market: "1X2", selection: "home", short_label: "П1", label: `П1 (${homeName})`, odds: Number(Number(ev.odds_home).toFixed(2)) },
+    ];
+    if (hasDraw) {
+      mainItems.push({ market: "1X2", selection: "draw", short_label: "Х", label: "Ничья (Х)", odds: Number(Number(ev.odds_draw).toFixed(2)) });
+    }
+    mainItems.push({ market: "1X2", selection: "away", short_label: "П2", label: `П2 (${awayName})`, odds: Number(Number(ev.odds_away).toFixed(2)) });
+    groups.push({ key: "1X2", title: "Основной исход", category: "outcomes", cols: hasDraw ? 3 : 2, items: mainItems });
+
+    if (hasDraw) {
+      groups.push({
+        key: "DOUBLE_CHANCE",
+        title: "Двойной шанс",
+        category: "outcomes",
+        cols: 3,
+        items: [
+          { market: "DOUBLE_CHANCE", selection: "1X", short_label: "1Х", label: "1Х (П1 или Ничья)", odds: probToMarketOdd(ch + cd, 1.05, 1.05) },
+          { market: "DOUBLE_CHANCE", selection: "12", short_label: "12", label: "12 (Кто-то победит)", odds: probToMarketOdd(ch + ca, 1.05, 1.05) },
+          { market: "DOUBLE_CHANCE", selection: "X2", short_label: "Х2", label: "Х2 (Ничья или П2)", odds: probToMarketOdd(cd + ca, 1.05, 1.05) },
+        ],
+      });
+    }
+
+    let totalLines = sport === "football" ? [1.5, 2.5, 3.5, 4.5] : [3.5, 4.5, 5.5, 6.5, 7.5];
+    if (!totalLines.includes(baseTotal)) totalLines = [...new Set([...totalLines, baseTotal])].sort((a, b) => a - b);
+    const totalItems = [];
+    for (const line of totalLines) {
+      const lStr = fmtNum(line);
+      let ovOdd, unOdd;
+      if (ev.total_line != null && Math.abs(Number(ev.total_line) - line) < 1e-6 && ev.odds_over && ev.odds_under) {
+        ovOdd = Number(Number(ev.odds_over).toFixed(2));
+        unOdd = Number(Number(ev.odds_under).toFixed(2));
+      } else {
+        let pOv = 0, pEq = 0;
+        for (let i = 0; i <= 10; i++) {
+          for (let j = 0; j <= 10; j++) {
+            if (i + j > line) pOv += mat[i][j];
+            else if (i + j === line) pEq += mat[i][j];
+          }
+        }
+        const denom = Math.max(0.05, 1 - pEq);
+        ovOdd = probToMarketOdd(pOv / denom, 1.06, 1.08, 12);
+        unOdd = probToMarketOdd(Math.max(0.02, 1 - pOv / denom), 1.06, 1.08, 12);
+      }
+      totalItems.push({ market: "TOTAL", selection: `over:${lStr}`, short_label: `ТБ ${lStr}`, label: `ТБ ${lStr}`, odds: ovOdd });
+      totalItems.push({ market: "TOTAL", selection: `under:${lStr}`, short_label: `ТМ ${lStr}`, label: `ТМ ${lStr}`, odds: unOdd });
+    }
+    groups.push({ key: "TOTAL", title: "Тоталы (Больше / Меньше)", category: "totals", cols: 2, items: totalItems });
+
+    const spreadPairs = sport === "football" ? [[-1.5, 1.5], [0, 0], [1.5, -1.5]] : [[-2.5, 2.5], [-1.5, 1.5], [0, 0], [1.5, -1.5]];
+    const spreadItems = [];
+    for (const [shLine, saLine] of spreadPairs) {
+      let oSh, oSa;
+      if (ev.spread_home != null && Math.abs(Number(ev.spread_home) - shLine) < 1e-6 && ev.odds_spread_home && ev.odds_spread_away) {
+        oSh = Number(Number(ev.odds_spread_home).toFixed(2));
+        oSa = Number(Number(ev.odds_spread_away).toFixed(2));
+      } else if (shLine === 0) {
+        const denom = Math.max(0.05, pHome + pAway);
+        oSh = probToMarketOdd(pHome / denom, 1.06, 1.12, 9);
+        oSa = probToMarketOdd(pAway / denom, 1.06, 1.12, 9);
+      } else {
+        let pCovH = 0, pCovA = 0;
+        for (let i = 0; i <= 10; i++) {
+          for (let j = 0; j <= 10; j++) {
+            if (i + shLine > j) pCovH += mat[i][j];
+            if (j + saLine > i) pCovA += mat[i][j];
+          }
+        }
+        oSh = probToMarketOdd(pCovH, 1.06, 1.08, 12);
+        oSa = probToMarketOdd(pCovA, 1.06, 1.08, 12);
+      }
+      spreadItems.push({ market: "SPREAD", selection: `home:${fmtNum(shLine)}`, short_label: `Ф1 (${fmtSigned(shLine)})`, label: `Ф1 (${fmtSigned(shLine)})`, odds: oSh });
+      spreadItems.push({ market: "SPREAD", selection: `away:${fmtNum(saLine)}`, short_label: `Ф2 (${fmtSigned(saLine)})`, label: `Ф2 (${fmtSigned(saLine)})`, odds: oSa });
+    }
+    groups.push({ key: "SPREAD", title: "Форы (Гандикап)", category: "spreads", cols: 2, items: spreadItems });
+
+    groups.push({
+      key: "BTTS",
+      title: "Обе команды забьют",
+      category: "combos",
+      cols: 2,
+      items: [
+        { market: "BTTS", selection: "yes", short_label: "ОЗ — Да", label: "Обе забьют: Да", odds: probToMarketOdd(pBtts, 1.06, 1.12, 6.5) },
+        { market: "BTTS", selection: "no", short_label: "ОЗ — Нет", label: "Обе забьют: Нет", odds: probToMarketOdd(1 - pBtts, 1.06, 1.12, 6.5) },
+      ],
+    });
+
+    const ttLines = sport === "football" ? [0.5, 1.5, 2.5] : [1.5, 2.5, 3.5];
+    const ttHome = [], ttAway = [];
+    for (const tl of ttLines) {
+      const s = fmtNum(tl);
+      let pHOv = 0, pAOv = 0;
+      for (let k = 0; k <= 10; k++) {
+        if (k > tl) { pHOv += ph[k]; pAOv += pa[k]; }
+      }
+      ttHome.push({ market: "TEAM_TOTAL_HOME", selection: `over:${s}`, short_label: `ИТ1 Б ${s}`, label: `ИТ1 (${homeName}) Б ${s}`, odds: probToMarketOdd(pHOv, 1.06, 1.08, 10) });
+      ttHome.push({ market: "TEAM_TOTAL_HOME", selection: `under:${s}`, short_label: `ИТ1 М ${s}`, label: `ИТ1 (${homeName}) М ${s}`, odds: probToMarketOdd(1 - pHOv, 1.06, 1.08, 10) });
+      ttAway.push({ market: "TEAM_TOTAL_AWAY", selection: `over:${s}`, short_label: `ИТ2 Б ${s}`, label: `ИТ2 (${awayName}) Б ${s}`, odds: probToMarketOdd(pAOv, 1.06, 1.08, 10) });
+      ttAway.push({ market: "TEAM_TOTAL_AWAY", selection: `under:${s}`, short_label: `ИТ2 М ${s}`, label: `ИТ2 (${awayName}) М ${s}`, odds: probToMarketOdd(1 - pAOv, 1.06, 1.08, 10) });
+    }
+    groups.push({ key: "TEAM_TOTAL_HOME", title: `Инд. тотал: ${homeName}`, category: "team_totals", cols: 2, items: ttHome });
+    groups.push({ key: "TEAM_TOTAL_AWAY", title: `Инд. тотал: ${awayName}`, category: "team_totals", cols: 2, items: ttAway });
+
+    const btStr = fmtNum(baseTotal);
+    let pHO = 0, pHU = 0, pAO = 0, pAU = 0;
+    for (let i = 0; i <= 10; i++) {
+      for (let j = 0; j <= 10; j++) {
+        const p = mat[i][j];
+        if (i > j && i + j > baseTotal) pHO += p;
+        if (i > j && i + j < baseTotal) pHU += p;
+        if (i < j && i + j > baseTotal) pAO += p;
+        if (i < j && i + j < baseTotal) pAU += p;
+      }
+    }
+    groups.push({
+      key: "RESULT_AND_TOTAL",
+      title: `Исход + Тотал (${btStr})`,
+      category: "combos",
+      cols: 2,
+      items: [
+        { market: "RESULT_AND_TOTAL", selection: "home_over", short_label: `П1 и ТБ ${btStr}`, label: `П1 и ТБ ${btStr}`, odds: probToMarketOdd(pHO, 1.08, 1.4, 18) },
+        { market: "RESULT_AND_TOTAL", selection: "home_under", short_label: `П1 и ТМ ${btStr}`, label: `П1 и ТМ ${btStr}`, odds: probToMarketOdd(pHU, 1.08, 1.4, 18) },
+        { market: "RESULT_AND_TOTAL", selection: "away_over", short_label: `П2 и ТБ ${btStr}`, label: `П2 и ТБ ${btStr}`, odds: probToMarketOdd(pAO, 1.08, 1.4, 22) },
+        { market: "RESULT_AND_TOTAL", selection: "away_under", short_label: `П2 и ТМ ${btStr}`, label: `П2 и ТМ ${btStr}`, odds: probToMarketOdd(pAU, 1.08, 1.4, 22) },
+      ],
+    });
+
+    groups.push({
+      key: "WIN_TO_NIL",
+      title: "Победа всухую",
+      category: "combos",
+      cols: 2,
+      items: [
+        { market: "WIN_TO_NIL", selection: "home", short_label: `${homeName} всухую`, label: `П1 всухую (${homeName})`, odds: probToMarketOdd(pHNil, 1.08, 1.6, 24) },
+        { market: "WIN_TO_NIL", selection: "away", short_label: `${awayName} всухую`, label: `П2 всухую (${awayName})`, odds: probToMarketOdd(pANil, 1.08, 1.6, 28) },
+      ],
+    });
+
+    groups.push({
+      key: "ODD_EVEN",
+      title: "Тотал: Чёт / Нечёт",
+      category: "combos",
+      cols: 2,
+      items: [
+        { market: "ODD_EVEN", selection: "even", short_label: "Чёт", label: "Тотал Чёт", odds: probToMarketOdd(pEven, 1.05, 1.75, 2.15) },
+        { market: "ODD_EVEN", selection: "odd", short_label: "Нечёт", label: "Тотал Нечёт", odds: probToMarketOdd(1 - pEven, 1.05, 1.75, 2.15) },
+      ],
+    });
+
+    const csPairs = sport === "football"
+      ? [[1,0],[2,0],[2,1],[1,1],[0,0],[0,1],[1,2],[3,1],[2,2]]
+      : [[2,1],[3,1],[3,2],[4,2],[2,2],[3,3],[1,2],[2,3],[1,3]];
+    groups.push({
+      key: "CORRECT_SCORE",
+      title: "Точный счёт",
+      category: "score",
+      cols: 3,
+      items: csPairs.map(([sh, sa]) => ({
+        market: "CORRECT_SCORE",
+        selection: `${sh}:${sa}`,
+        short_label: `${sh}:${sa}`,
+        label: `Точный счёт ${sh}:${sa}`,
+        odds: probToMarketOdd(mat[sh][sa], 1.1, 4.5, 35),
+      })),
+    });
+
+    return groups;
+  }
+
+  function buildNormalMarkets(ev) {
+    const sport = ev.sport || "basketball";
+    const homeName = ev.team_home || "Хозяева";
+    const awayName = ev.team_away || "Гости";
+    const baseTotal = getBaseTotalLine(ev);
+    const totalSd = sport === "basketball" ? 14.5 : 9.5;
+    let spreadMean;
+    if (ev.spread_home != null) {
+      spreadMean = -Number(ev.spread_home);
+    } else {
+      const rh = 1 / Math.max(1.05, Number(ev.odds_home));
+      const ra = 1 / Math.max(1.05, Number(ev.odds_away));
+      spreadMean = (rh / (rh + ra) - 0.5) * (sport === "basketball" ? 16 : 11);
+    }
+    const meanH = (baseTotal + spreadMean) / 2;
+    const meanA = (baseTotal - spreadMean) / 2;
+    const teamSd = totalSd * 0.72;
+    const spreadSd = sport === "basketball" ? 11.5 : 8.5;
+
+    const groups = [
+      {
+        key: "1X2",
+        title: "Победитель матча",
+        category: "outcomes",
+        cols: 2,
+        items: [
+          { market: "1X2", selection: "home", short_label: "П1", label: `П1 (${homeName})`, odds: Number(Number(ev.odds_home).toFixed(2)) },
+          { market: "1X2", selection: "away", short_label: "П2", label: `П2 (${awayName})`, odds: Number(Number(ev.odds_away).toFixed(2)) },
+        ],
+      },
+    ];
+
+    const deltas = sport === "basketball" ? [-10, -5, 0, 5, 10] : [-6, -3, 0, 3, 6];
+    const totalItems = [];
+    for (const d of deltas) {
+      const line = Number((baseTotal + d).toFixed(1));
+      const lStr = fmtNum(line);
+      let ovOdd, unOdd;
+      if (d === 0 && ev.odds_over && ev.odds_under) {
+        ovOdd = Number(Number(ev.odds_over).toFixed(2));
+        unOdd = Number(Number(ev.odds_under).toFixed(2));
+      } else {
+        const pOv = 1 - normCdf(line, baseTotal, totalSd);
+        ovOdd = probToMarketOdd(pOv, 1.05, 1.15, 6.5);
+        unOdd = probToMarketOdd(1 - pOv, 1.05, 1.15, 6.5);
+      }
+      totalItems.push({ market: "TOTAL", selection: `over:${lStr}`, short_label: `ТБ ${lStr}`, label: `ТБ ${lStr}`, odds: ovOdd });
+      totalItems.push({ market: "TOTAL", selection: `under:${lStr}`, short_label: `ТМ ${lStr}`, label: `ТМ ${lStr}`, odds: unOdd });
+    }
+    groups.push({ key: "TOTAL", title: "Тоталы (Больше / Меньше)", category: "totals", cols: 2, items: totalItems });
+
+    const baseSp = ev.spread_home != null ? Number(ev.spread_home) : Math.round(-spreadMean * 2) / 2;
+    const spDeltas = sport === "basketball" ? [-4, 0, 4] : [-3.5, 0, 3.5];
+    const spreadItems = [];
+    for (const d of spDeltas) {
+      const shLine = Number((baseSp + d).toFixed(1));
+      const saLine = Number((-shLine).toFixed(1));
+      let oSh, oSa;
+      if (d === 0 && ev.spread_home != null && ev.odds_spread_home && ev.odds_spread_away) {
+        oSh = Number(Number(ev.odds_spread_home).toFixed(2));
+        oSa = Number(Number(ev.odds_spread_away).toFixed(2));
+      } else {
+        const pCovH = 1 - normCdf(-shLine, spreadMean, spreadSd);
+        oSh = probToMarketOdd(pCovH, 1.05, 1.15, 6.5);
+        oSa = probToMarketOdd(1 - pCovH, 1.05, 1.15, 6.5);
+      }
+      spreadItems.push({ market: "SPREAD", selection: `home:${fmtNum(shLine)}`, short_label: `Ф1 (${fmtSigned(shLine)})`, label: `Ф1 (${fmtSigned(shLine)})`, odds: oSh });
+      spreadItems.push({ market: "SPREAD", selection: `away:${fmtNum(saLine)}`, short_label: `Ф2 (${fmtSigned(saLine)})`, label: `Ф2 (${fmtSigned(saLine)})`, odds: oSa });
+    }
+    groups.push({ key: "SPREAD", title: "Форы (Гандикап)", category: "spreads", cols: 2, items: spreadItems });
+
+    const ttStep = sport === "basketball" ? 5 : 3;
+    for (const [key, tName, mu] of [["TEAM_TOTAL_HOME", homeName, meanH], ["TEAM_TOTAL_AWAY", awayName, meanA]]) {
+      const center = Math.floor(mu) + 0.5;
+      const prefix = key === "TEAM_TOTAL_HOME" ? "ИТ1" : "ИТ2";
+      const ttItems = [];
+      for (const d of [-ttStep, 0, ttStep]) {
+        const line = Number(Math.max(1.5, center + d).toFixed(1));
+        const s = fmtNum(line);
+        const pOv = 1 - normCdf(line, mu, teamSd);
+        ttItems.push({ market: key, selection: `over:${s}`, short_label: `${prefix} Б ${s}`, label: `${prefix} (${tName}) Б ${s}`, odds: probToMarketOdd(pOv, 1.05, 1.18, 5.5) });
+        ttItems.push({ market: key, selection: `under:${s}`, short_label: `${prefix} М ${s}`, label: `${prefix} (${tName}) М ${s}`, odds: probToMarketOdd(1 - pOv, 1.05, 1.18, 5.5) });
+      }
+      groups.push({ key, title: `Инд. тотал: ${tName}`, category: "team_totals", cols: 2, items: ttItems });
+    }
+
+    groups.push({
+      key: "ODD_EVEN",
+      title: "Тотал: Чёт / Нечёт",
+      category: "combos",
+      cols: 2,
+      items: [
+        { market: "ODD_EVEN", selection: "even", short_label: "Чёт", label: "Тотал Чёт", odds: 1.9 },
+        { market: "ODD_EVEN", selection: "odd", short_label: "Нечёт", label: "Тотал Нечёт", odds: 1.9 },
+      ],
+    });
+    return groups;
+  }
+
+  function buildEventMarkets(ev) {
+    if (ev.sport === "basketball" || ev.sport === "nfl") return buildNormalMarkets(ev);
+    return buildGridMarkets(ev);
+  }
+
+  function countEventOutcomes(ev) {
+    return buildEventMarkets(ev).reduce((sum, g) => sum + g.items.length, 0);
+  }
+
+  function resolveSelection(ev, market, selection) {
+    let normSel = selection;
+    if (market === "TOTAL" && (selection === "over" || selection === "under")) {
+      normSel = `${selection}:${fmtNum(getBaseTotalLine(ev))}`;
+    } else if (market === "SPREAD" && selection === "spread_home" && ev.spread_home != null) {
+      normSel = `home:${fmtNum(ev.spread_home)}`;
+    } else if (market === "SPREAD" && selection === "spread_away" && ev.spread_away != null) {
+      normSel = `away:${fmtNum(ev.spread_away)}`;
+    }
+    for (const grp of buildEventMarkets(ev)) {
+      for (const item of grp.items) {
+        if (item.market === market && item.selection === normSel) {
+          return { odds: Number(item.odds), label: item.label };
+        }
+      }
+    }
+    throw new Error("Выбранный исход недоступен");
+  }
+
+  function parseLineSel(sel) {
+    if (String(sel).includes(":")) {
+      const [side, raw] = String(sel).split(":", 2);
+      const n = Number(raw);
+      return [side, Number.isFinite(n) ? n : null];
+    }
+    return [sel, null];
   }
 
   function evaluateOutcome(market, selection, sh, sa, ev) {
     const total = sh + sa;
     if (market === "1X2") {
-      if (selection === "home" && sh > sa) return "won";
-      if (selection === "draw" && sh === sa) return "won";
-      if (selection === "away" && sh < sa) return "won";
+      if (selection === "home") return sh > sa ? "won" : "lost";
+      if (selection === "draw") return sh === sa ? "won" : "lost";
+      if (selection === "away") return sh < sa ? "won" : "lost";
       return "lost";
     }
-    if (market === "TOTAL" && ev.total_line != null) {
-      if (total === ev.total_line) return "refunded";
-      if (selection === "over" && total > ev.total_line) return "won";
-      if (selection === "under" && total < ev.total_line) return "won";
+    if (market === "DOUBLE_CHANCE") {
+      if (selection === "1X") return sh >= sa ? "won" : "lost";
+      if (selection === "12") return sh !== sa ? "won" : "lost";
+      if (selection === "X2") return sa >= sh ? "won" : "lost";
       return "lost";
+    }
+    if (market === "TOTAL") {
+      const [side, parsedLine] = parseLineSel(selection);
+      const line = parsedLine != null ? parsedLine : ev.total_line;
+      if (line == null) return "lost";
+      if (total === line) return "refunded";
+      return (side === "over" ? total > line : total < line) ? "won" : "lost";
     }
     if (market === "SPREAD") {
-      if (selection === "spread_home" && ev.spread_home != null) {
-        const diff = sh + Number(ev.spread_home) - sa;
-        return diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
-      }
-      if (selection === "spread_away" && ev.spread_away != null) {
-        const diff = sa + Number(ev.spread_away) - sh;
-        return diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
-      }
+      let side, line;
+      if (selection === "spread_home" && ev.spread_home != null) { side = "home"; line = Number(ev.spread_home); }
+      else if (selection === "spread_away" && ev.spread_away != null) { side = "away"; line = Number(ev.spread_away); }
+      else [side, line] = parseLineSel(selection);
+      if (line == null) return "lost";
+      const diff = side === "home" ? (sh + line - sa) : (sa + line - sh);
+      return diff > 0 ? "won" : diff === 0 ? "refunded" : "lost";
+    }
+    if (market === "BTTS") {
+      const both = sh > 0 && sa > 0;
+      return (selection === "yes" ? both : !both) ? "won" : "lost";
+    }
+    if (market === "TEAM_TOTAL_HOME") {
+      const [side, line] = parseLineSel(selection);
+      if (line == null) return "lost";
+      if (sh === line) return "refunded";
+      return (side === "over" ? sh > line : sh < line) ? "won" : "lost";
+    }
+    if (market === "TEAM_TOTAL_AWAY") {
+      const [side, line] = parseLineSel(selection);
+      if (line == null) return "lost";
+      if (sa === line) return "refunded";
+      return (side === "over" ? sa > line : sa < line) ? "won" : "lost";
+    }
+    if (market === "RESULT_AND_TOTAL") {
+      const baseLine = getBaseTotalLine(ev);
+      if (selection === "home_over") return (sh > sa && total > baseLine) ? "won" : "lost";
+      if (selection === "home_under") return (sh > sa && total < baseLine) ? "won" : "lost";
+      if (selection === "away_over") return (sa > sh && total > baseLine) ? "won" : "lost";
+      if (selection === "away_under") return (sa > sh && total < baseLine) ? "won" : "lost";
+      return "lost";
+    }
+    if (market === "WIN_TO_NIL") {
+      if (selection === "home") return (sh > sa && sa === 0) ? "won" : "lost";
+      if (selection === "away") return (sa > sh && sh === 0) ? "won" : "lost";
+      return "lost";
+    }
+    if (market === "ODD_EVEN") {
+      const isEven = total % 2 === 0;
+      return (selection === "even" ? isEven : !isEven) ? "won" : "lost";
+    }
+    if (market === "CORRECT_SCORE") {
+      return `${sh}:${sa}` === selection ? "won" : "lost";
     }
     return "lost";
   }
@@ -918,7 +1346,17 @@
         if (a.status === "finished") return String(b.start_time).localeCompare(String(a.start_time));
         return String(a.start_time).localeCompare(String(b.start_time));
       });
-      return { events: list };
+      return { events: list.map((e) => ({ ...e, markets_count: countEventOutcomes(e) })) };
+    }
+
+    const marketsMatch = pathname.match(/^\/api\/sports\/events\/(\d+)\/markets$/);
+    if (marketsMatch && method === "GET") {
+      const eid = Number(marketsMatch[1]);
+      const ev = db.events.find((e) => e.id === eid);
+      if (!ev) throw new Error("Спортивное событие не найдено");
+      const markets = buildEventMarkets(ev);
+      const totalOutcomes = markets.reduce((s, g) => s + g.items.length, 0);
+      return { event: ev, markets, total_outcomes: totalOutcomes };
     }
 
     if (pathname === "/api/sports/refresh" && method === "POST") {

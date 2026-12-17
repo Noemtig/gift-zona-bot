@@ -114,6 +114,11 @@ async def api_sports_events(
     return {"events": events}
 
 
+@router.get("/sports/events/{event_id}/markets")
+async def api_event_markets(event_id: int) -> dict[str, Any]:
+    return await sports_service.get_event_markets(event_id)
+
+
 @router.post("/sports/refresh")
 async def api_refresh_sports(request: Request) -> dict[str, Any]:
     res = await sports_service.sync_real_events(force=True)
